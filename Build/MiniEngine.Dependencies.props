@@ -5,7 +5,7 @@
     <OutDir>$(MiniEngineRoot)$(Platform)\$(Configuration)\</OutDir>
     <IntDir>$(MiniEngineRoot)Build\Intermediate\$(MSBuildProjectName)\$(Platform)\$(Configuration)\</IntDir>
     <MiniEngineVcpkgTriplet Condition="'$(MiniEngineVcpkgTriplet)' == ''">x64-windows</MiniEngineVcpkgTriplet>
-    <MiniEngineVcpkgRoot Condition="'$(MiniEngineVcpkgRoot)' == '' and '$(VCPKG_ROOT)' != '' and Exists('$(VCPKG_ROOT)\installed\$(MiniEngineVcpkgTriplet)\include\miniaudio.h')">$(VCPKG_ROOT)</MiniEngineVcpkgRoot>
+    <MiniEngineVcpkgInstalled Condition="'$(MiniEngineVcpkgInstalled)' == '' and Exists('$(MiniEngineRoot)vcpkg_installed\$(MiniEngineVcpkgTriplet)\include\miniaudio.h')">$(MiniEngineRoot)vcpkg_installed\$(MiniEngineVcpkgTriplet)</MiniEngineVcpkgInstalled>
     <MiniEngineVcpkgRoot Condition="'$(MiniEngineVcpkgRoot)' == '' and Exists('$(MiniEngineRoot)vcpkg_installed\$(MiniEngineVcpkgTriplet)\include\miniaudio.h')">$(MiniEngineRoot)</MiniEngineVcpkgRoot>
     <MiniEngineVcpkgRoot Condition="'$(MiniEngineVcpkgRoot)' == ''">$(VCPKG_ROOT)</MiniEngineVcpkgRoot>
     <MiniEngineVcpkgInstalled Condition="'$(MiniEngineVcpkgInstalled)' == '' and '$(MiniEngineVcpkgRoot)' != '' and Exists('$(MiniEngineVcpkgRoot)\installed\$(MiniEngineVcpkgTriplet)\include')">$(MiniEngineVcpkgRoot)\installed\$(MiniEngineVcpkgTriplet)</MiniEngineVcpkgInstalled>
@@ -13,10 +13,10 @@
     <MiniEngineImGuiRoot Condition="'$(MiniEngineImGuiRoot)' == '' and Exists('$(MiniEngineRoot)External\imgui-docking\imgui.cpp')">$(MiniEngineRoot)External\imgui-docking</MiniEngineImGuiRoot>
     <MiniEngineImGuiRoot Condition="'$(MiniEngineImGuiRoot)' == ''">$(MiniEngineRoot)External\imgui-docking</MiniEngineImGuiRoot>
     <MiniEngineSdl2Root Condition="'$(MiniEngineSdl2Root)' == ''">$(MiniEngineVcpkgInstalled)</MiniEngineSdl2Root>
-    <MiniEngineVcpkgLibraryDir Condition="'$(MiniEngineVcpkgLibraryDir)' == '' and '$(Configuration)' == 'Debug' and Exists('$(MiniEngineVcpkgInstalled)\debug\lib')">$(MiniEngineVcpkgInstalled)\debug\lib</MiniEngineVcpkgLibraryDir>
-    <MiniEngineVcpkgLibraryDir Condition="'$(MiniEngineVcpkgLibraryDir)' == ''">$(MiniEngineVcpkgInstalled)\lib</MiniEngineVcpkgLibraryDir>
-    <MiniEngineVcpkgRuntimeBin Condition="'$(MiniEngineVcpkgRuntimeBin)' == '' and '$(Configuration)' == 'Debug' and Exists('$(MiniEngineVcpkgInstalled)\debug\bin')">$(MiniEngineVcpkgInstalled)\debug\bin</MiniEngineVcpkgRuntimeBin>
-    <MiniEngineVcpkgRuntimeBin Condition="'$(MiniEngineVcpkgRuntimeBin)' == '' and Exists('$(MiniEngineVcpkgInstalled)\bin')">$(MiniEngineVcpkgInstalled)\bin</MiniEngineVcpkgRuntimeBin>
+    <MiniEngineVcpkgLibraryDir Condition="'$(MiniEngineVcpkgLibraryDir)' == '' and '$(Configuration)' == 'Debug'">$(MiniEngineVcpkgInstalled)\debug\lib</MiniEngineVcpkgLibraryDir>
+    <MiniEngineVcpkgLibraryDir Condition="'$(MiniEngineVcpkgLibraryDir)' == '' and '$(Configuration)' == 'Release'">$(MiniEngineVcpkgInstalled)\lib</MiniEngineVcpkgLibraryDir>
+    <MiniEngineVcpkgRuntimeBin Condition="'$(MiniEngineVcpkgRuntimeBin)' == '' and '$(Configuration)' == 'Debug'">$(MiniEngineVcpkgInstalled)\debug\bin</MiniEngineVcpkgRuntimeBin>
+    <MiniEngineVcpkgRuntimeBin Condition="'$(MiniEngineVcpkgRuntimeBin)' == '' and '$(Configuration)' == 'Release'">$(MiniEngineVcpkgInstalled)\bin</MiniEngineVcpkgRuntimeBin>
     <MiniEngineSdl2Lib Condition="'$(MiniEngineSdl2Lib)' == '' and '$(Configuration)' == 'Debug' and Exists('$(MiniEngineVcpkgInstalled)\debug\lib\SDL2d.lib')">SDL2d.lib</MiniEngineSdl2Lib>
     <MiniEngineSdl2Lib Condition="'$(MiniEngineSdl2Lib)' == ''">SDL2.lib</MiniEngineSdl2Lib>
     <MiniEngineGlewLib Condition="'$(MiniEngineGlewLib)' == '' and '$(Configuration)' == 'Debug' and Exists('$(MiniEngineVcpkgInstalled)\debug\lib\glew32d.lib')">glew32d.lib</MiniEngineGlewLib>
@@ -56,18 +56,29 @@
     </ClCompile>
     <Link>
       <AdditionalDependencies>lua.lib;$(MiniEngineSdl2Lib);opengl32.lib;$(MiniEngineGlewLib);$(MiniEngineAssimpLib);$(MiniEngineZlibLib);%(AdditionalDependencies)</AdditionalDependencies>
-      <AdditionalLibraryDirectories>$(OutDir);$(MiniEngineVcpkgLibraryDir);$(MiniEngineVcpkgInstalled)\lib;$(MiniEngineVcpkgInstalled)\manual-link;$(MiniEngineSdl2Root)\lib;$(MiniEngineSdl2Root)\lib\x64;%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
+      <AdditionalLibraryDirectories>$(OutDir);$(MiniEngineVcpkgLibraryDir);%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
       <ProgramDatabaseFile>$(TargetDir)$(TargetName).pdb</ProgramDatabaseFile>
     </Link>
     <Lib>
-      <AdditionalLibraryDirectories>$(MiniEngineVcpkgLibraryDir);$(MiniEngineVcpkgInstalled)\lib;$(MiniEngineSdl2Root)\lib;$(MiniEngineSdl2Root)\lib\x64;%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
+      <AdditionalLibraryDirectories>$(MiniEngineVcpkgLibraryDir);%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
     </Lib>
   </ItemDefinitionGroup>
 
   <Target Name="MiniEngineCopyRuntimeDependencies" AfterTargets="Build" Condition="'$(ConfigurationType)' == 'Application' and '$(MiniEngineVcpkgRuntimeBin)' != '' and Exists('$(MiniEngineVcpkgRuntimeBin)')">
     <ItemGroup>
       <MiniEngineRuntimeDependency Include="$(MiniEngineVcpkgRuntimeBin)\*.dll" />
+    <MiniEngineStaleRuntimeDependency Include="$(TargetDir)SDL2d.dll" Condition="'$(Configuration)' == 'Release'" />
+    <MiniEngineStaleRuntimeDependency Include="$(TargetDir)glew32d.dll" Condition="'$(Configuration)' == 'Release'" />
+    <MiniEngineStaleRuntimeDependency Include="$(TargetDir)zlibd1.dll" Condition="'$(Configuration)' == 'Release'" />
+    <MiniEngineStaleRuntimeDependency Include="$(TargetDir)assimp-vc145-mtd.dll" Condition="'$(Configuration)' == 'Release'" />
+    <MiniEngineStaleRuntimeDependency Include="$(TargetDir)assimp-vc143-mtd.dll" Condition="'$(Configuration)' == 'Release'" />
+    <MiniEngineStaleRuntimeDependency Include="$(TargetDir)SDL2.dll" Condition="'$(Configuration)' == 'Debug'" />
+    <MiniEngineStaleRuntimeDependency Include="$(TargetDir)glew32.dll" Condition="'$(Configuration)' == 'Debug'" />
+    <MiniEngineStaleRuntimeDependency Include="$(TargetDir)zlib1.dll" Condition="'$(Configuration)' == 'Debug'" />
+    <MiniEngineStaleRuntimeDependency Include="$(TargetDir)assimp-vc145-mt.dll" Condition="'$(Configuration)' == 'Debug'" />
+    <MiniEngineStaleRuntimeDependency Include="$(TargetDir)assimp-vc143-mt.dll" Condition="'$(Configuration)' == 'Debug'" />
     </ItemGroup>
     <Copy SourceFiles="@(MiniEngineRuntimeDependency)" DestinationFolder="$(TargetDir)" SkipUnchangedFiles="true" />
+    <Delete Files="@(MiniEngineStaleRuntimeDependency)" />
   </Target>
 </Project>
