@@ -1,0 +1,49 @@
+name: Release QA
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+      - master
+  workflow_dispatch:
+
+jobs:
+  qa-release:
+    name: No-launch release QA
+    runs-on: windows-latest
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          submodules: false
+
+      - name: Cache vcpkg outputs
+        uses: actions/cache@v4
+        with:
+          path: |
+            vcpkg_installed
+            ${{ env.VCPKG_INSTALLATION_ROOT }}/installed
+          key: mini-engine-vcpkg-${{ runner.os }}-${{ hashFiles('vcpkg.json') }}
+          restore-keys: |
+            mini-engine-vcpkg-${{ runner.os }}-
+
+      - name: Restore dependencies
+        shell: pwsh
+        run: |
+          if (Test-Path vcpkg.json) {
+            vcpkg install --triplet x64-windows
+          }
+
+      - name: Run no-launch QA
+        shell: pwsh
+        run: ./tools/qa-release.ps1 -Clean
+
+      - name: Upload QA reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: qa-release-reports
+          path: Build/Reports/

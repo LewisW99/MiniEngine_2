@@ -1,0 +1,16 @@
+{
+    "build": {
+        "outputFolder": "PackagedBuild",
+        "runtimeIdentifier": "RetroPSXVerticalSlice",
+        "startupScene": "Scenes/Main.scene"
+    },
+    "input": {
+        "bindingsFile": "Config/input_bindings.json"
+    },
+    "runtime": {
+        "exposure": 1.0,
+        "gamma": 2.2,
+        "masterVolume": 1.0,
+        "vignette": true
+    }
+}

@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "guid": "4ad33155-9d72-48d9-b57d-0b5e95e63419",
+  "type": "Model",
+  "sourcePath": "Assets/Models/sample_pillar.obj",
+  "importedPath": "Assets/Models/sample_pillar.obj",
+  "lastWriteTime": 0,
+  "importerVersion": 1,
+  "importSettings": {},
+  "dependencies": [],
+  "sourceHash": "sample-static-model",
+  "importCachePath": "",
+  "cacheVersion": 1,
+  "lastImportWarnings": []
+}

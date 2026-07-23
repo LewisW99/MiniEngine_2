@@ -1,0 +1,18 @@
+{
+  "version": 1,
+  "guid": "5ed4f5c1-a149-4328-bb90-3e72b98f12d9",
+  "type": "Texture",
+  "sourcePath": "Assets/Textures/sample_checker.png",
+  "importedPath": "Assets/Textures/sample_checker.png",
+  "lastWriteTime": 0,
+  "importerVersion": 1,
+  "importSettings": {
+    "filter": "nearest",
+    "wrap": "repeat"
+  },
+  "dependencies": [],
+  "sourceHash": "sample-static-texture",
+  "importCachePath": "",
+  "cacheVersion": 1,
+  "lastImportWarnings": []
+}

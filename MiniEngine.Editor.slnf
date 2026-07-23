@@ -1,0 +1,10 @@
+{
+  "solution": {
+    "path": "MiniEngine.sln",
+    "projects": [
+      "Engine\\ThirdParty\\lua\\lua\\lua.vcxproj",
+      "Engine\\Engine.vcxproj",
+      "Demo\\Demo.vcxproj"
+    ]
+  }
+}

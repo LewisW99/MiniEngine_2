@@ -1,0 +1,36 @@
+{
+  "format": "MiniEngineProjectTemplate",
+  "version": 1,
+  "id": "blank-3d",
+  "name": "Blank 3D",
+  "templateVersion": 2,
+  "description": "A minimal 3D project with a camera, light, empty scene, and no tutorial checklist.",
+  "summary": "The clean project shape for experienced users.",
+  "category": "Starter",
+  "difficulty": "Beginner",
+  "estimatedMinutes": 5,
+  "accentColor": "#8aa0b5",
+  "tags": [
+    "blank",
+    "starter",
+    "3d"
+  ],
+  "projectKind": "3D",
+  "scene": "Scenes/Main.scene",
+  "docs": [
+    "docs/TUTORIAL_CREATE_PROJECT.md",
+    "docs/TEMPLATE_AUTHORING.md"
+  ],
+  "starterScripts": [],
+  "reactiveStatus": {
+    "tool": "tools/write-onboarding-status.ps1",
+    "stateFile": "Config/onboarding.json",
+    "reportFile": "Build/Reports/onboarding-status.json"
+  },
+  "onboarding": {
+    "enabledByDefault": false,
+    "canBeDisabled": true,
+    "style": "off",
+    "checklist": []
+  }
+}

@@ -1,0 +1,27 @@
+{
+    "actions": [
+        { "key": 26, "name": "MoveForward" },
+        { "key": 22, "name": "MoveBackward" },
+        { "key": 4, "name": "MoveLeft" },
+        { "key": 7, "name": "MoveRight" },
+        { "key": 44, "name": "Jump" },
+        { "key": 8, "name": "Interact" },
+        { "key": 224, "name": "Fire" },
+        { "key": 41, "name": "Pause" },
+        { "key": 43, "name": "ToggleCamera" }
+    ],
+    "axes": [
+        {
+            "bindings": [
+                { "negative": "MoveBackward", "positive": "MoveForward" }
+            ],
+            "name": "MoveZ"
+        },
+        {
+            "bindings": [
+                { "negative": "MoveLeft", "positive": "MoveRight" }
+            ],
+            "name": "MoveX"
+        }
+    ]
+}

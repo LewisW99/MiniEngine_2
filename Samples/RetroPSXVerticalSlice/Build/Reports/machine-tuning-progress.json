@@ -1,0 +1,12 @@
+{
+  "format": "MiniEngineMachineTuningProgress",
+  "version": 2,
+  "mode": "standard",
+  "phase": "Complete",
+  "completedSteps": 336,
+  "totalSteps": 336,
+  "ratio": 1,
+  "elapsedMilliseconds": 3712.35,
+  "estimatedRemainingMilliseconds": 0,
+  "completed": true
+}

@@ -1,0 +1,50 @@
+#pragma once
+
+#include <filesystem>
+#include <memory>
+#include <string>
+#include <vector>
+#include "../ECS/Entity.h"
+
+class ComponentManager;
+class EntityManager;
+class EntityMeta;
+
+struct SceneTransitionResult
+{
+    bool success = false;
+    std::string message;
+    std::filesystem::path scenePath;
+    int persistedObjects = 0;
+    int restoredObjects = 0;
+    double loadMilliseconds = 0.0;
+};
+
+class SceneTransitionManager
+{
+public:
+    SceneTransitionManager() = default;
+    ~SceneTransitionManager();
+
+    SceneTransitionResult LoadScene(
+        const std::filesystem::path& scenePath,
+        EntityManager& entities,
+        ComponentManager& components,
+        EntityMeta& meta);
+
+    void ClearPersistentObjects();
+
+private:
+    struct PersistentSnapshot;
+    std::vector<std::shared_ptr<PersistentSnapshot>> persistentObjects;
+
+    void CapturePersistentObjects(
+        const EntityManager& entities,
+        const ComponentManager& components,
+        EntityMeta& meta);
+
+    int RestorePersistentObjects(
+        EntityManager& entities,
+        ComponentManager& components,
+        EntityMeta& meta) const;
+};

@@ -1,0 +1,20 @@
+*.zip filter=lfs diff=lfs merge=lfs -text
+# Build outputs that may still exist in old history are generated artifacts.
+*.obj linguist-generated=true
+*.pch linguist-generated=true
+*.pdb filter=lfs diff=lfs merge=lfs -text
+*.idb linguist-generated=true
+*.ilk linguist-generated=true
+*.iobj linguist-generated=true
+*.ipdb linguist-generated=true
+*.tlog linguist-generated=true
+*.lastbuildstate linguist-generated=true
+*.recipe linguist-generated=true
+*.log linguist-generated=true
+*.lib filter=lfs diff=lfs merge=lfs -text
+*.dll linguist-generated=true
+*.exe linguist-generated=true
+x64/** linguist-generated=true
+Engine/**/x64/** linguist-generated=true
+Demo/**/x64/** linguist-generated=true
+Tests/**/x64/** linguist-generated=true

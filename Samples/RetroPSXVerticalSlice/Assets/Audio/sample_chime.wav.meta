@@ -1,0 +1,18 @@
+{
+  "version": 1,
+  "guid": "aef7f315-8098-41d4-bf99-463e34c08a77",
+  "type": "Audio",
+  "sourcePath": "Assets/Audio/sample_chime.wav",
+  "importedPath": "Assets/Audio/sample_chime.wav",
+  "lastWriteTime": 0,
+  "importerVersion": 1,
+  "importSettings": {
+    "bus": "SFX",
+    "spatial": false
+  },
+  "dependencies": [],
+  "sourceHash": "sample-static-audio",
+  "importCachePath": "",
+  "cacheVersion": 1,
+  "lastImportWarnings": []
+}

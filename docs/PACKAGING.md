@@ -1,0 +1,108 @@
+# Packaging
+
+MiniEngine packages a playable Windows project build by copying the editor/runtime launcher as `Game.exe` and writing runtime config beside it.
+
+## Build Settings
+
+Open the editor Build Settings panel to configure:
+
+- build output folder
+- runtime identifier
+- build profile: `DebugGame`, `Development`, or `Release`
+- window width and height
+- fullscreen
+- render profile: `Modern` or `RetroPSX`
+- whether to copy assets and scripts
+- whether to show the runtime debug console overlay
+- included scenes and startup scene
+
+The settings are stored in the project `.meproj` under `buildProfile`.
+
+## Package Folder
+
+The current package layout is:
+
+```text
+PackagedBuild/
+  Game.exe
+  Assets/
+    Scripts/
+  Scenes/
+  Config/
+    game.cfg
+    runtime.cfg
+    runtime_manifest.json
+    package_validation.json
+  RuntimeData/
+  Logs/
+    package_report.txt
+    package_summary.md
+```
+
+Dependency DLLs are profile-aware:
+
+- `DebugGame` packages may copy debug DLLs from the local build output so developers can diagnose local issues.
+- `Development` and `Release` packages prefer release DLLs from `vcpkg_installed/x64-windows/bin` and treat debug DLLs such as `SDL2d.dll`, `glew32d.dll`, `zlibd1.dll`, or `*-mtd.dll` as validation failures.
+
+This keeps tester-facing packages smaller and avoids shipping debug runtime payloads by accident. The package report records copied files, skipped debug DLLs, copied DLL count, total package size, and dynamic-library size. The package summary is the human-readable build receipt, while `Config/package_validation.json` is the machine-readable pass/fail result for required files, local path leaks, and debug DLL policy.
+
+Use `DebugGame` only for local debugging. Use `Development` for tester builds and `Release` for release-candidate packages.
+
+For a no-launch package smoke check:
+
+```powershell
+.\tools\package-smoke.ps1 -ProjectPath .\Samples\RetroPSXVerticalSlice\RetroPSXVerticalSlice.meproj -CleanPackage
+```
+
+Package smoke runs package preflight and the clean-machine package audit. To audit an existing package folder without rebuilding it:
+
+```powershell
+.\tools\package-clean-machine-audit.ps1 -ProjectPath .\Samples\RetroPSXVerticalSlice\RetroPSXVerticalSlice.meproj
+```
+
+Add `-Launch` only for an interactive/manual smoke run; the default release QA path does not launch the packaged game.
+
+Development package launch smoke is opt-in:
+
+```powershell
+.\tools\package-smoke.ps1 -ProjectPath .\Samples\RetroPSXVerticalSlice\RetroPSXVerticalSlice.meproj -CleanPackage -Launch
+```
+
+## Runtime Config
+
+`Config/runtime.cfg` controls packaged launch:
+
+- `startup_scene`
+- `asset_dir`
+- `config_dir`
+- `window_width`
+- `window_height`
+- `fullscreen`
+- `render_profile`
+- `include_debug_console`
+
+When launched as `Game.exe`, the app switches to runtime mode automatically, resolves paths relative to the package folder, and runs a startup self-check for `runtime.cfg`, `runtime_manifest.json`, the asset directory, and the startup scene.
+
+## Runtime Logging
+
+Packaged runtime logs are written to `Logs/runtime.log`. The log includes MiniEngine version, project/runtime root, OpenGL version, GPU vendor, and renderer string. Startup and shutdown breadcrumbs are appended to `Logs/diagnostic_events.jsonl`. Top-level exceptions are caught, shown through a fatal error dialog on Windows, and written to `Logs/fatal_error.json` plus timestamped `Logs/CrashReports/*.json` for diagnostic bundles.
+
+Before publishing an RC archive, generate and verify install/update metadata:
+
+```powershell
+.\tools\write-rc-install-manifest.ps1 -PackageRoot .\PackagedBuild
+.\tools\verify-rc-install-update.ps1 -PackageRoot .\PackagedBuild -Strict
+```
+
+Runtime/package mode also writes `Logs/runtime_metrics.json` on shutdown. The metrics file records MiniEngine version, runtime identifier, render profile, loaded scene, total runtime time, project load time, scene load time, frame count, average frame time, max frame time, and Windows memory counters when available.
+
+## Package Size
+
+If a basic package is unexpectedly large, check:
+
+1. Build Settings uses `Development` or `Release`, not `DebugGame`.
+2. `vcpkg_installed/x64-windows/bin` contains release DLLs such as `SDL2.dll`, `glew32.dll`, and `assimp-vc145-mt.dll`.
+3. `Config/package_validation.json` has `dependencyPolicy` set to `release-only` and an empty `debugDynamicLibraries` array.
+4. `Logs/package_summary.md` shows the total package size and dynamic-library size.
+
+Typical large offenders are debug dependency DLLs. For example, debug Assimp can be several times larger than the release Assimp DLL. The packager now skips debug DLLs for Development/Release packages and reports how many were skipped.

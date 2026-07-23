@@ -1,0 +1,33 @@
+{
+  "format": "MiniEngineSamplePackageProfiles",
+  "version": 1,
+  "profiles": [
+    {
+      "name": "Development",
+      "buildProfile": "Development",
+      "renderProfile": "RetroPSX",
+      "includeDebugConsole": true,
+      "copyAssets": true,
+      "copyScripts": true,
+      "expectedValidation": [
+        "Config/runtime_manifest.json",
+        "Config/package_validation.json",
+        "Logs/package_summary.md",
+        "Logs/runtime_metrics.json"
+      ]
+    },
+    {
+      "name": "Release",
+      "buildProfile": "Release",
+      "renderProfile": "RetroPSX",
+      "includeDebugConsole": false,
+      "copyAssets": true,
+      "copyScripts": true,
+      "expectedValidation": [
+        "Config/runtime_manifest.json",
+        "Config/package_validation.json",
+        "Logs/package_summary.md"
+      ]
+    }
+  ]
+}
