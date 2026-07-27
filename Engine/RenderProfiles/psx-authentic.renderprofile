@@ -1,0 +1,48 @@
+{
+  "format": "MiniEngineRenderProfile",
+  "version": 1,
+  "internalResolutionScale": 1.0,
+  "postProcessChain": [
+    "RetroQuantize",
+    "NearestUpscale"
+  ],
+  "fog": true,
+  "texturePolicy": {
+    "mipmaps": false,
+    "linearFiltering": false,
+    "resolutionLimit": 256
+  },
+  "retro": {
+    "width": 320,
+    "height": 240,
+    "upscale": 1,
+    "vertexSnapping": true,
+    "vertexSnapStrength": 1.8,
+    "affineWarpExperimental": false,
+    "colorQuantization": true,
+    "colorLevels": 24,
+    "orderedDithering": true,
+    "ditherMatrix": 4,
+    "distanceFog": true,
+    "flatShading": false
+  },
+  "id": "psx-authentic",
+  "name": "PSX Authentic",
+  "pipeline": "RetroForward",
+  "quality": "Balanced",
+  "shading": "VertexLit",
+  "lightLimit": 4,
+  "shadowPolicy": {
+    "cascades": 0,
+    "resolution": 0,
+    "style": "BlobOrNone"
+  },
+  "postProcessing": false,
+  "hdr": false,
+  "cost": "Low",
+  "colorPolicy": {
+    "output": "sRGB",
+    "hdr": false
+  },
+  "debugOverrides": true
+}

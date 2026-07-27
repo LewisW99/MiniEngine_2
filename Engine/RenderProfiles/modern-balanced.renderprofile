@@ -1,0 +1,49 @@
+{
+  "format": "MiniEngineRenderProfile",
+  "version": 1,
+  "internalResolutionScale": 1,
+  "postProcessChain": [
+    "ToneMap",
+    "ColorGrade",
+    "Vignette"
+  ],
+  "fog": true,
+  "texturePolicy": {
+    "mipmaps": true,
+    "linearFiltering": true,
+    "resolutionLimit": 2048
+  },
+  "retro": {
+    "width": 320,
+    "height": 240,
+    "upscale": 1,
+    "vertexSnapping": false,
+    "vertexSnapStrength": 1.0,
+    "affineWarpExperimental": false,
+    "colorQuantization": false,
+    "colorLevels": 256,
+    "orderedDithering": false,
+    "ditherMatrix": 4,
+    "distanceFog": false,
+    "flatShading": false
+  },
+  "id": "modern-balanced",
+  "name": "Modern Balanced",
+  "pipeline": "ModernForward",
+  "quality": "Balanced",
+  "shading": "MetallicRoughnessPBR",
+  "lightLimit": 8,
+  "shadowPolicy": {
+    "cascades": 2,
+    "resolution": 1024,
+    "style": "PCF"
+  },
+  "postProcessing": true,
+  "hdr": true,
+  "cost": "Medium",
+  "colorPolicy": {
+    "output": "sRGB",
+    "hdr": true
+  },
+  "debugOverrides": true
+}

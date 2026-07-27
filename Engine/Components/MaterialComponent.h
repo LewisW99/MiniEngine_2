@@ -8,7 +8,8 @@ enum class MaterialBlendMode
     Opaque = 0,
     Cutout,
     Transparent,
-    Additive
+    Additive,
+    Overlay
 };
 
 struct MaterialComponent

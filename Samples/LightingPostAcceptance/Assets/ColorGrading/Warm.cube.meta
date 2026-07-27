@@ -1,0 +1,14 @@
+{
+  "version": 2,
+  "guid": "6e5048bb-5ce4-48e2-977f-401f08c56d11",
+  "type": "LUT",
+  "sourcePath": "Assets/ColorGrading/Warm.cube",
+  "importedPath": "Assets/ColorGrading/Warm.cube",
+  "importerVersion": 1,
+  "settingsHash": "lighting-post-warm-v1",
+  "sourceHash": "lighting-post-warm-v1",
+  "dependencies": [],
+  "outputs": [],
+  "importSettings": {},
+  "lastImportWarnings": []
+}

@@ -1,0 +1,22 @@
+{
+    "cacheVersion": 1,
+    "dependencies": [],
+    "guid": "c2553f8a-e51f-d35d-55eb-3448d6aa062e",
+    "importCachePath": ".mini/cache/imports/c2553f8a-e51f-d35d-55eb-3448d6aa062e/Main.scene",
+    "importSettings": {},
+    "importedPath": "Scenes/Main.scene",
+    "importerVersion": 1,
+    "lastImportWarnings": [],
+    "lastWriteTime": 134292952672000346,
+    "outputs": [
+        ".mini/cache/imports/c2553f8a-e51f-d35d-55eb-3448d6aa062e/Main.scene",
+        ".mini/cache/thumbnails/c2553f8a-e51f-d35d-55eb-3448d6aa062e.json"
+    ],
+    "settingsHash": "08f44b07b5901a25",
+    "sourceHash": "dc6cb8843714761c",
+    "sourcePath": "Scenes/Main.scene",
+    "thumbnailCachePath": ".mini/cache/thumbnails/c2553f8a-e51f-d35d-55eb-3448d6aa062e.json",
+    "thumbnailStatus": "metadata-card ready",
+    "type": "Scene",
+    "version": 2
+}

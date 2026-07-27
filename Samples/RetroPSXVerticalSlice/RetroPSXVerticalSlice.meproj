@@ -18,7 +18,7 @@
         "fullscreen": false,
         "includeDebugConsole": true,
         "profile": "Development",
-        "renderProfile": "RetroPSX",
+        "renderProfile": "psx-clean",
         "windowHeight": 720,
         "windowWidth": 1280
     },

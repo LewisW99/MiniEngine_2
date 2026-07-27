@@ -1851,3 +1851,111 @@ Move to post-M120 beta roadmap preparation next:
 5. Rank beta work by release risk and user pain, especially crash diagnostics, undo/redo, clean-machine validation, renderer/resource stability, and migration hardening.
 
 For a condensed execution order, see `docs/FAST_TRACK.md`.
+
+## Release Candidate Phase 4: Data Model And Cooking
+
+Status: implemented foundation and validated through the solution build.
+
+Done:
+
+- Stable type GUIDs, stable field IDs, and shared field policy metadata no longer depend on compiler RTTI names.
+- Scene/prefab version maps, registered Transform/Tag serializers, explicit migration steps, unknown-field diagnostics, atomic saves, and bounded recovery backups are in place.
+- Asset metadata version `2` tracks source/settings hashes, dependencies, and outputs; the database validates the graph and performs relevant-input incremental reuse.
+- Versioned cooked envelopes and a deterministic cooked manifest cover runtime asset categories through one extensible kind field.
+- `MiniAssetWorker` provides process isolation, structured progress/results, cancellation, timeout, quarantine, and full-input cache reuse.
+- `MiniEnginePlayer` is isolated from editor/importer libraries and consumes the cooked sample project using package-relative read-only resolution.
+
+Follow-up beyond Phase 4:
+
+- Convert each remaining legacy component block to the registered serializer table as that component is next changed.
+- Replace the generic payload envelope with optimized per-asset binary layouts where profiling demonstrates a loading or size benefit.
+- Migrate the full gameplay launcher from authoring-path compatibility to direct cooked payload decoding.
+
+## Release-Candidate Phase 5 — Editor Design Refresh (Complete)
+
+- Semantic MiniEngine theme, density, DPI, high-contrast and reduced-animation preferences replace default ImGui styling.
+- Seven project-local, resettable, quarantined layout presets; command palette and persistent status bar.
+- Hierarchy search/multi-selection/lock/visibility/cycle-safe reparenting and asset filter/list/dependency workflows.
+- Automated theme/layout/workspace safety tests pass in Debug and Release.
+
+## Release-Candidate Phase 6 — Lua 2.0 (Complete)
+
+- Full documented lifecycle with fixed updates, enable/disable/destroy, collision/trigger/input/event dispatch and deferred structural mutation.
+- Isolated chunk environments, debug-preserving bytecode cache, serializable `State` hot reload, failure rollback, structured traces and debugger snapshots.
+- Default safe-library sandbox, instruction budgets, explicit trusted-project policy, real cooked Lua bytecode, and runtime-only package API.
+- Shared versioned API registry generates docs/stubs and marks graph-callable functions; Lua/visual events interoperate.
+- Focused lifecycle, reload, sandbox, runaway script, parity, packaging-boundary, interoperability and memory tests pass.
+
+
+## Release-Candidate Phase 7 — Visual Programming Language (Complete)
+
+- Version 2 graph schema, stable graph/node IDs, typed links, migration diagnostics, constant folding, unreachable-node analysis, bounded-cycle validation, and versioned compiled IR are implemented.
+- Per-entity VM state, deterministic event execution, delays, gates, bounded loops, safe entity validation, instruction budgets, source-node runtime errors, breakpoints, watches, and authoring/cooked caching replace per-event JSON traversal.
+- The registry-driven RC node catalogue, graph-editor document model, compiler diagnostics UI, isolated visual-graph cooking, and the visual acceptance project are present.
+- Focused compiler, VM, migration, budget, editor-command, and cooked-worker validation pass.
+
+## Release-Candidate Phase 8 — Renderer Foundation And Capabilities (Complete)
+
+- Backend-facing typed generational resource handles and live-count tracking cover buffers, textures, samplers, programs, pipelines, framebuffers, and queries.
+- Scene shaders are external files; preprocessing, variant keys/cache, reflected uniform validation, readable diagnostics, and last-valid fallback are available.
+- Component-population extraction produces a sorted/cullable frame snapshot and exposes visibility, draw/state, and upload counters.
+- The dependency-validated render graph declares shadow, opaque, transparent, debug/selection, post-process, and UI/composite passes and resizes safely.
+- Modern rendering uses a linear RGBA16F scene target with one final gamma conversion; startup capability resolution selects BaselineGL33 or EnhancedGL43Plus and reports fallbacks.
+- Debug output/object labels, GPU frame timing, capability/fallback details, and the active pass graph are visible through renderer diagnostics/editor UI.
+- Focused handle-lifetime, capability fallback, graph ordering/validation, shader-cache, extraction/culling/sort, and minimise-size tests pass.
+
+
+## Release-Candidate Phase 9 — Modern Render Profile (Complete)
+
+- The modern path consumes the complete visible RC metallic/roughness material set with correct colour/data texture spaces, deterministic opaque/cutout/transparent/overlay queues, two-sided policy and a hidden deferred height field.
+- Scene sky, global environment reflections, ambient contribution, exposure and configurable fog affect output.
+- Versioned data-first profiles are editable, copyable and validated; Modern Low/Balanced/High/Ultra share one renderer and remain separate from machine quality selection.
+- Profile serialization, validation, render-queue ordering and reopen tests pass.
+
+## Release-Candidate Phase 10 — Retro Render-Profile Family (Complete)
+
+- Retro style is selected by profile asset ID independently of quality, with exact low-resolution, upscale, filtering, mipmap, texture-budget, vertex-snap, shading, quantization, dither, fog and shadow-policy data.
+- PSX Authentic, PSX Clean, Low-Poly Unlit, Pixel 3D and Early-3D Smooth ship as packaged assets with documented costs.
+- The viewport profile picker, profile editor, non-destructive texture warnings, material compatibility inspector and four compatibility debug views are available; editor UI remains full resolution.
+- Affine warp is implemented as an explicitly experimental approximation. Integer/aspect resize, serialization/reopen, preset validation and quality/style separation tests pass.
+
+
+## Release-Candidate Phase 11 — Runtime Lighting, Shadows, And Baking (Complete)
+
+- Transform-aware directional, point, spot, ambient, and explicitly experimental area-approximation lights feed a stable profile-limited GL 3.3 list.
+- Range/frustum proxy culling, stable importance, layer enablement, mixed/baked policy, and live renderer counters are implemented.
+- Directional one-to-three-cascade and spot depth shadows use a profile/device-bounded atlas, bias/normal bias, hard/PCF tiers, conservative static spot caching, warnings, and editor atlas/cost inspection. Point shadows remain intentionally unavailable on the baseline RC path.
+- The replacement baker collects receivers and casters, validates/generates deterministic charts, traces geometry-aware direct light and AO, dilates padding, hashes all relevant inputs, publishes atomically, supports progress/cancellation, and restores cached metadata.
+- Static materials sample linear lightmaps at runtime; dynamic objects use realtime lights plus ambient/environment.
+- Focused attenuation, cone, transform, stable-limit, shadow-budget, deterministic-cache, cancellation, and runtime-metadata tests pass.
+
+## Release-Candidate Phase 12 — Post-Processing, Tone Mapping, And LUT Workflow (Complete)
+
+- The renderer executes an explicit linear HDR order with quality-tiered bloom mip downsample/reconstruction, exposure, linear/Reinhard/filmic/ACES curves, RGB16F `.cube` grading, lens effects, FXAA, and exactly one final gamma conversion.
+- Global/bounded volumes resolve deterministically by priority/entity, blend radius/weight, and per-property overrides; active contributors/pass plans are inspectable.
+- `.cube` validation, identity LUT, gradient thumbnails, runtime strip upload/blending, isolated worker cooking, cooked-manifest packaging, and colour-space documentation are present.
+- Low/retro profiles omit bloom and unsupported depth of field is hidden from normal inspector controls.
+- Focused identity/tone-map, volume, tier plan, neutral LUT, malformed LUT, preview, and cooked-kind tests pass.
+
+## Release-Candidate Phase 13 -- Runtime Gameplay Systems (Complete)
+
+- Fixed-step physics now supports scaled box/sphere/capsule bodies, forces, queries, character motion, paired contact/trigger events, interpolation, and bounded teardown behind an explicit fallback-backend boundary.
+- Skeletal model/clip import, hierarchy evaluation, transitions, crossfades, events, root motion, GPU palettes, shadow skinning, editor preview, Lua functions, and graph nodes are connected.
+- Bounded asynchronous navmesh baking/pathfinding, smoothed agent paths, miniaudio buses/streaming/voice policy/recovery, and an ImGui-independent retained runtime UI contract are present.
+- Actual cancellable file streaming, chunk activation, transactional staged scene transitions, cycle-safe hierarchy activation/destruction, and persistent-object repair are covered by focused tests.
+- `Samples/RuntimeGameplayAcceptance` validates and packages as a package-relative two-scene acceptance project.
+
+Known boundary:
+
+- The RC physics and grid-nav implementations are deterministic built-in backends intended to preserve stable component APIs; advanced production physics or polygon-nav backends remain replaceable future work.
+
+## Release-Candidate Phase 14 -- Hardware Scalability And Performance (Complete Framework)
+
+- Render style, quality budget, and executable capability are independent, with auditable resolution/fallback output.
+- Windows hardware probing, five versioned quality assets, dynamic resolution hysteresis, screen-size LOD selection, and renderer/audio/streaming/background-work budgets are implemented.
+- Eight deterministic benchmark scenario fixtures and validation cover rendering, entities, lighting, particles, streaming, physics, scripting, and combined gameplay.
+- Performance summaries record median CPU/GPU/load, one-percent-low FPS, hitches, memory/VRAM, and draw calls in atomic JSON.
+
+External evidence still required before RC certification:
+
+- Run and attach the benchmark suite on identified low-end, mainstream, and high-end reference PCs. The repository intentionally does not fabricate those three hardware measurements.

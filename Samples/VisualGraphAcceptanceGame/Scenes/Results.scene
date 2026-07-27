@@ -1,0 +1,72 @@
+{
+  "format": "MiniEngineScene",
+  "version": 2,
+  "entities": [
+    {
+      "id": 0,
+      "generation": 1,
+      "name": "ResultsTitle",
+      "transform": {
+        "position": [
+          0,
+          0,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "runtimeUI": {
+        "isScreenUI": true,
+        "isCanvasRoot": false,
+        "type": 0,
+        "anchor": 4,
+        "canvasId": "Results",
+        "text": "Visual Graph Acceptance Complete",
+        "texturePath": "",
+        "buttonEvent": "",
+        "luaFunction": "",
+        "luaArgumentType": 0,
+        "luaStringArgument": "",
+        "luaBoolArgument": false,
+        "luaIntArgument": 0,
+        "offsetX": 0.0,
+        "offsetY": 0.0,
+        "width": 480.0,
+        "height": 64.0,
+        "buttonColor": [
+          0.2,
+          0.2,
+          0.2,
+          1.0
+        ],
+        "buttonHoveredColor": [
+          0.3,
+          0.3,
+          0.3,
+          1.0
+        ],
+        "buttonPressedColor": [
+          0.1,
+          0.1,
+          0.1,
+          1.0
+        ],
+        "textColor": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "visible": true
+      }
+    }
+  ]
+}

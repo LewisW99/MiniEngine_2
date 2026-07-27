@@ -5,7 +5,7 @@
     {
       "name": "Development",
       "buildProfile": "Development",
-      "renderProfile": "RetroPSX",
+      "renderProfile": "psx-clean",
       "includeDebugConsole": true,
       "copyAssets": true,
       "copyScripts": true,
@@ -19,7 +19,7 @@
     {
       "name": "Release",
       "buildProfile": "Release",
-      "renderProfile": "RetroPSX",
+      "renderProfile": "psx-clean",
       "includeDebugConsole": false,
       "copyAssets": true,
       "copyScripts": true,

@@ -8,6 +8,8 @@
 #include "../AssetDatabase/AssetImporter.h"
 #include "../TransformSystem.h"
 #include "../ProjectContext.h"
+#include "../EventBus.h"
+#include <nlohmann/json.hpp>
 
 namespace
 {
@@ -35,11 +37,29 @@ AudioSystem::~AudioSystem()
 
 bool AudioSystem::Init()
 {
-    return AssetImporter::EnsureAudioEngine();
+    if (!AssetImporter::EnsureAudioEngine()) { m_DeviceReady = false; return false; }
+    m_DeviceReady = true;
+    if (m_VisualHostSubscription == 0)
+    {
+        m_VisualHostSubscription = EventBus::Subscribe("VisualHostCall", [this](const EngineEvent& event)
+        {
+            const auto input = nlohmann::json::parse(event.payload, nullptr, false);
+            if (!input.is_object()) return;
+            if (event.message == "Audio.Play") PlayOneShot(input.value("clip", input.value("path", std::string{})));
+            else if (event.message == "Audio.Stop") Stop({ event.entityId, event.entityGeneration });
+            else if (event.message == "Audio.Parameter")
+            {
+                const int bus = std::clamp(input.value("bus", static_cast<int>(AudioBus::Master)), 0, static_cast<int>(AudioBus::Voice));
+                SetBusVolume(static_cast<AudioBus>(bus), input.value("value", 1.0f));
+            }
+        });
+    }
+    return true;
 }
 
 void AudioSystem::Shutdown()
 {
+    if (m_VisualHostSubscription != 0) { EventBus::Unsubscribe(m_VisualHostSubscription); m_VisualHostSubscription = 0; }
     for (auto& entry : m_Sounds)
     {
         auto& state = entry.second;
@@ -50,10 +70,12 @@ void AudioSystem::Shutdown()
     }
 
     m_Sounds.clear();
+    m_DeviceReady = false;
 }
 
 void AudioSystem::Update(const EntityManager& entities, ComponentManager& components)
 {
+    RefreshDevice();
     UpdateListener(entities, components);
 
     for (auto it = m_Sounds.begin(); it != m_Sounds.end(); )
@@ -92,12 +114,13 @@ void AudioSystem::Update(const EntityManager& entities, ComponentManager& compon
             continue;
         }
 
-        if (!EnsureSoundLoaded(entity, source.path))
+        if (!MakeVoiceAvailable(entity, source.priority, &components) || !EnsureSoundLoaded(entity, source.path, source.streaming))
         {
             continue;
         }
 
         auto& state = m_Sounds[entity];
+        state.priority = source.priority;
         ApplySourceSettings(entity, source, state, components);
 
         if (source.requestStop)
@@ -148,14 +171,14 @@ void AudioSystem::Update(const EntityManager& entities, ComponentManager& compon
 
 void AudioSystem::Play(Entity entity, AudioSourceComponent& source)
 {
-    if (!EnsureSoundLoaded(entity, source.path))
+    if (!EnsureSoundLoaded(entity, source.path, source.streaming))
     {
         return;
     }
 
     auto& state = m_Sounds[entity];
     ma_sound_set_looping(&state.sound, source.loop ? MA_TRUE : MA_FALSE);
-    ma_sound_set_volume(&state.sound, source.volume * ResolveBusVolume(source.bus));
+    ma_sound_set_volume(&state.sound, source.volume * EffectiveBusGain(source.bus));
     ma_sound_set_pitch(&state.sound, std::max(source.pitch, 0.01f));
     ma_sound_set_spatialization_enabled(&state.sound, source.spatial ? MA_TRUE : MA_FALSE);
     ma_sound_set_min_distance(&state.sound, std::max(source.minDistance, 0.01f));
@@ -176,7 +199,7 @@ void AudioSystem::Pause(Entity entity)
 
 void AudioSystem::Resume(Entity entity, AudioSourceComponent& source)
 {
-    if (!EnsureSoundLoaded(entity, source.path))
+    if (!EnsureSoundLoaded(entity, source.path, source.streaming))
     {
         return;
     }
@@ -218,7 +241,20 @@ void AudioSystem::PlayOneShot(const std::string& path)
     }
 }
 
-bool AudioSystem::EnsureSoundLoaded(Entity entity, const std::string& path)
+bool AudioSystem::RefreshDevice()
+{
+    if (!AssetImporter::EnsureAudioEngine()) { m_DeviceReady = false; return false; }
+    ma_engine* engine = AssetImporter::GetAudioEngine();
+    ma_device* device = engine != nullptr ? ma_engine_get_device(engine) : nullptr;
+    if (device == nullptr) { m_DeviceReady = false; return false; }
+    const ma_device_state state = ma_device_get_state(device);
+    if (state == ma_device_state_started) { m_DeviceReady = true; return true; }
+    m_DeviceReady = ma_device_start(device) == MA_SUCCESS;
+    if (m_DeviceReady) ++m_DeviceRestarts;
+    return m_DeviceReady;
+}
+
+bool AudioSystem::EnsureSoundLoaded(Entity entity, const std::string& path, const bool streaming)
 {
     if (!AssetImporter::EnsureAudioEngine())
     {
@@ -232,7 +268,7 @@ bool AudioSystem::EnsureSoundLoaded(Entity entity, const std::string& path)
     }
 
     auto& state = m_Sounds[entity];
-    if (state.initialized && state.loadedPath == resolvedPath)
+    if (state.initialized && state.loadedPath == resolvedPath && state.streaming == streaming)
     {
         return true;
     }
@@ -250,15 +286,35 @@ bool AudioSystem::EnsureSoundLoaded(Entity entity, const std::string& path)
         return false;
     }
 
-    if (ma_sound_init_from_file(engine, resolvedPath.c_str(), 0, nullptr, nullptr, &state.sound) != MA_SUCCESS)
+    if (ma_sound_init_from_file(engine, resolvedPath.c_str(), streaming ? MA_SOUND_FLAG_STREAM : 0, nullptr, nullptr, &state.sound) != MA_SUCCESS)
     {
         std::cerr << "[AudioSystem] Failed to load audio: " << resolvedPath << "\n";
+        ++m_LoadFailures;
         return false;
     }
 
     state.loadedPath = resolvedPath;
+    state.streaming = streaming;
     state.initialized = true;
     return true;
+}
+
+bool AudioSystem::MakeVoiceAvailable(const Entity requestingEntity, const int priority, const ComponentManager* components)
+{
+    if (m_Sounds.contains(requestingEntity)) return true;
+    const std::size_t active=static_cast<std::size_t>(std::count_if(m_Sounds.begin(),m_Sounds.end(),[](const auto& item){return item.second.initialized;}));
+    if(active<m_VoiceLimit) return true;
+    auto victim=m_Sounds.end();
+    for(auto it=m_Sounds.begin();it!=m_Sounds.end();++it)
+    {
+        int existing=it->second.priority;
+        if(components!=nullptr && components->HasComponent<AudioSourceComponent>(it->first)) existing=components->GetComponent<AudioSourceComponent>(it->first).priority;
+        if(existing>priority) continue;
+        if(victim==m_Sounds.end() || existing<victim->second.priority) victim=it;
+    }
+    if(victim==m_Sounds.end()) return false;
+    if(victim->second.initialized) ma_sound_uninit(&victim->second.sound);
+    m_Sounds.erase(victim); ++m_StolenVoices; return true;
 }
 
 void AudioSystem::ReleaseSound(Entity entity)
@@ -339,7 +395,7 @@ void AudioSystem::ApplySourceSettings(
     ComponentManager& components)
 {
     ma_sound_set_looping(&state.sound, source.loop ? MA_TRUE : MA_FALSE);
-    ma_sound_set_volume(&state.sound, source.volume * ResolveBusVolume(source.bus));
+    ma_sound_set_volume(&state.sound, source.volume * EffectiveBusGain(source.bus));
     ma_sound_set_pitch(&state.sound, std::max(source.pitch, 0.01f));
     ma_sound_set_spatialization_enabled(&state.sound, source.spatial ? MA_TRUE : MA_FALSE);
     ma_sound_set_min_distance(&state.sound, std::max(source.minDistance, 0.01f));
@@ -354,6 +410,37 @@ void AudioSystem::ApplySourceSettings(
 
 float AudioSystem::ResolveBusVolume(const AudioBus bus) const
 {
-    const float master = GetBusVolume(AudioBus::Master);
-    return bus == AudioBus::Master ? master : master * GetBusVolume(bus);
+    return EffectiveBusGain(bus);
+}
+
+void AudioSystem::SetBusMuted(const AudioBus bus, const bool muted)
+{
+    const auto index=static_cast<std::size_t>(bus); if(index<m_BusMuted.size()) m_BusMuted[index]=muted;
+}
+
+void AudioSystem::SetBusPaused(const AudioBus bus, const bool paused)
+{
+    const auto index=static_cast<std::size_t>(bus); if(index<m_BusPaused.size()) m_BusPaused[index]=paused;
+}
+
+void AudioSystem::SetDucking(const AudioBus source, const AudioBus target, const float amount)
+{
+    const auto sourceIndex=static_cast<std::size_t>(source), targetIndex=static_cast<std::size_t>(target);
+    if(sourceIndex<m_BusPaused.size() && targetIndex<m_BusDuck.size()) m_BusDuck[targetIndex]=m_BusPaused[sourceIndex]?std::clamp(1.0f-amount,0.0f,1.0f):1.0f;
+}
+
+float AudioSystem::EffectiveBusGain(const AudioBus bus) const
+{
+    const auto index=static_cast<std::size_t>(bus); if(index>=m_BusVolumes.size()) return 0.0f;
+    const auto masterIndex=static_cast<std::size_t>(AudioBus::Master);
+    if(m_BusMuted[masterIndex] || m_BusMuted[index] || m_BusPaused[index]) return 0.0f;
+    const float master=m_BusVolumes[masterIndex]*m_BusDuck[masterIndex];
+    return bus==AudioBus::Master?master:master*m_BusVolumes[index]*m_BusDuck[index];
+}
+
+void AudioSystem::SetVoiceLimit(const std::size_t limit) { m_VoiceLimit=std::max<std::size_t>(1,limit); }
+
+AudioSystem::Counters AudioSystem::GetCounters() const
+{
+    return {m_Sounds.size(),m_VoiceLimit,m_StolenVoices,m_LoadFailures,m_DeviceReady,m_DeviceRestarts};
 }

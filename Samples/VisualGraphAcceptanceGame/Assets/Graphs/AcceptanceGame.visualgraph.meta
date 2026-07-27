@@ -1,0 +1,11 @@
+{
+  "guid": "7b10b198-graph-acceptance-game",
+  "type": "VisualGraph",
+  "importerVersion": 1,
+  "settingsHash": "phase7",
+  "dependencies": [
+    "f119-add-score",
+    "6e49-graph-interop",
+    "a7-visual-graph-acceptance-chime"
+  ]
+}

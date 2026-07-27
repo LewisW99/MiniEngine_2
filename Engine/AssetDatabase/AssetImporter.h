@@ -8,6 +8,7 @@
 #include <assimp/scene.h>
 #include <miniaudio.h>
 #include "../Rendering/RenderTypes.h"
+#include "../Components/AnimationComponent.h"
 
 struct ImportedTexture
 {
@@ -26,6 +27,8 @@ class AssetImporter
 {
 public:
     static MeshData ImportModel(const std::string& path);
+    static std::vector<TransformAnimationClip> ImportAnimationClips(const std::string& path);
+    static bool ImportSkeletalAnimation(const std::string& path, std::vector<SkeletonBone>& skeleton, std::vector<SkeletalAnimationClip>& clips);
     static bool ImportModelAsset(const std::string& path);
     static ImportedTexture LoadTextureData(const std::string& path, bool flipVertically);
     static void ImportTexture(const std::string& path);

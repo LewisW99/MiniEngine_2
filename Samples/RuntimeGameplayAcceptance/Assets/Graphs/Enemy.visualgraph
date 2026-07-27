@@ -1,0 +1,10 @@
+{
+  "format":"MiniEngineVisualGraph","version":2,"guid":"a1300002-0000-4000-8000-000000000002","kind":"EntityBehaviour",
+  "variables":[{"name":"alert","type":"Bool","default":false}],"dependencies":[],
+  "nodes":[
+    {"guid":"start","type":"Event.Start","next":"log","editor":{"position":[0,0]}},
+    {"guid":"log","type":"Debug.Log","inputs":{"message":"Navmesh enemy active"},"editor":{"position":[240,0]}},
+    {"guid":"trigger","type":"Event.Trigger","event":"OnTriggerEnter","next":"alert-set","editor":{"position":[0,180]}},
+    {"guid":"alert-set","type":"Data.SetVariable","inputs":{"name":"alert","value":true},"editor":{"position":[240,180]}}
+  ],"links":[],"notes":[{"guid":"note-runtime","title":"Runtime enemy","text":"Navmesh target and trigger logic run without editor-only APIs.","position":[-40,-80],"size":[600,360]}]
+}

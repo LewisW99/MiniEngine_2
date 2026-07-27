@@ -1,6 +1,11 @@
 #pragma once
 
 #include <algorithm>
+#include <functional>
+#include <glm/gtc/matrix_transform.hpp>
+#include <glm/gtc/quaternion.hpp>
+#include <glm/gtc/type_ptr.hpp>
+#include "../AssetDatabase/AssetImporter.h"
 #include "../Components/AnimationComponent.h"
 #include "../ECS/ComponentManager.h"
 #include "../ECS/EntityManager.h"
@@ -10,6 +15,27 @@
 class AnimationSystem
 {
 public:
+    static bool Play(AnimationComponent& animation, const std::string& stateName, const float crossFadeSeconds = 0.0f)
+    {
+        const auto found = std::find_if(animation.states.begin(), animation.states.end(), [&](const auto& state) { return state.name == stateName; });
+        if (found == animation.states.end()) return false;
+        animation.previousState = animation.currentState;
+        animation.currentState = stateName;
+        animation.clip = found->clip;
+        animation.loop = found->loop;
+        animation.speed = found->speed;
+        animation.currentTime = 0.0f;
+        animation.crossFadeDuration = std::max(crossFadeSeconds, 0.0f);
+        animation.crossFadeTime = 0.0f;
+        animation.playing = true;
+        for (auto& event : animation.events) event.fired = false;
+        return true;
+    }
+
+    static void SetParameter(AnimationComponent& animation, const std::string& name, const float value)
+    {
+        animation.parameters[name] = value;
+    }
     static void Update(const EntityManager& entities, ComponentManager& components, const float dt)
     {
         for (uint32_t id = 0; id < entities.GetMaxEntities(); ++id)
@@ -23,8 +49,16 @@ public:
             }
 
             auto& animation = components.GetComponent<AnimationComponent>(entity);
+            if (!animation.skeletalImportAttempted && !animation.animationAsset.empty())
+            {
+                animation.skeletalImportAttempted = true;
+                AssetImporter::ImportSkeletalAnimation(animation.animationAsset, animation.skeleton, animation.skeletalClips);
+            }
+            EvaluateTransitions(animation);
             if (!animation.playing || animation.clip.duration <= 0.0f)
             {
+                EvaluateSkeleton(animation);
+                if (animation.bonePalette.empty()) animation.bonePalette.push_back(Mat4::Identity());
                 continue;
             }
 
@@ -48,13 +82,75 @@ public:
             DispatchEvents(entity, animation, previousTime, animation.currentTime, looped);
 
             auto& transform = components.GetComponent<TransformComponent>(entity);
-            transform.position = Sample(animation.clip.positionKeys, animation.currentTime, transform.position);
-            transform.rotation = Sample(animation.clip.rotationKeys, animation.currentTime, transform.rotation);
-            transform.scale = Sample(animation.clip.scaleKeys, animation.currentTime, transform.scale);
+            Vec3 position = Sample(animation.clip.positionKeys, animation.currentTime, transform.position);
+            Vec3 rotation = Sample(animation.clip.rotationKeys, animation.currentTime, transform.rotation);
+            Vec3 scale = Sample(animation.clip.scaleKeys, animation.currentTime, transform.scale);
+            if (animation.crossFadeDuration > 0.0f && animation.crossFadeTime < animation.crossFadeDuration)
+            {
+                animation.crossFadeTime = std::min(animation.crossFadeTime + dt, animation.crossFadeDuration);
+                const float blend = animation.crossFadeTime / animation.crossFadeDuration;
+                position = Lerp(transform.position, position, blend);
+                rotation = Lerp(transform.rotation, rotation, blend);
+                scale = Lerp(transform.scale, scale, blend);
+            }
+            if (animation.applyRootMotion) transform.position = position;
+            transform.rotation = rotation;
+            transform.scale = scale;
+            EvaluateSkeleton(animation);
+            if (animation.bonePalette.empty()) animation.bonePalette.push_back(Mat4::Identity());
         }
     }
 
 private:
+    static Mat4 ToEngineMatrix(const glm::mat4& value)
+    {
+        Mat4 result{};for(int column=0;column<4;++column)for(int row=0;row<4;++row)result.m[column*4+row]=value[column][row];return result;
+    }
+
+    static glm::quat SampleRotation(const std::vector<QuaternionKeyframe>& keys,const float time)
+    {
+        if(keys.empty())return glm::quat(1.0f,0.0f,0.0f,0.0f);if(keys.size()==1||time<=keys.front().time)return keys.front().value;
+        for(std::size_t index=1;index<keys.size();++index)if(time<=keys[index].time){const auto& a=keys[index-1];const auto& b=keys[index];const float duration=b.time-a.time;const float alpha=duration>0.0f?(time-a.time)/duration:0.0f;return glm::normalize(glm::slerp(a.value,b.value,std::clamp(alpha,0.0f,1.0f)));}
+        return keys.back().value;
+    }
+
+    static void EvaluateSkeleton(AnimationComponent& animation)
+    {
+        if(animation.skeleton.empty())return;const SkeletalAnimationClip* clip=nullptr;
+        for(const auto& candidate:animation.skeletalClips)if(candidate.name==animation.currentState||candidate.name==animation.clip.name){clip=&candidate;break;}
+        if(clip==nullptr&&!animation.skeletalClips.empty())clip=&animation.skeletalClips.front();
+        std::vector<Mat4> local(animation.skeleton.size());
+        for(std::size_t index=0;index<animation.skeleton.size();++index)
+        {
+            local[index]=animation.skeleton[index].bindLocalPose;if(clip==nullptr)continue;
+            const auto track=std::find_if(clip->tracks.begin(),clip->tracks.end(),[&](const auto& value){return value.boneName==animation.skeleton[index].name;});
+            if(track==clip->tracks.end())continue;const Vec3 position=Sample(track->positionKeys,animation.currentTime,{0,0,0});const Vec3 scale=Sample(track->scaleKeys,animation.currentTime,{1,1,1});
+            const glm::mat4 matrix=glm::translate(glm::mat4(1.0f),{position.x,position.y,position.z})*glm::mat4_cast(SampleRotation(track->rotationKeys,animation.currentTime))*glm::scale(glm::mat4(1.0f),{scale.x,scale.y,scale.z});
+            local[index]=ToEngineMatrix(matrix);
+        }
+        std::vector<Mat4> global(animation.skeleton.size());std::vector<int> marks(animation.skeleton.size());animation.bonePalette.resize(animation.skeleton.size());
+        const auto evaluate=[&](const auto& self,const std::size_t index)->void
+        {
+            if(marks[index]==2)return;if(marks[index]==1){global[index]=local[index];marks[index]=2;return;}marks[index]=1;const int parent=animation.skeleton[index].parentIndex;
+            if(parent>=0&&static_cast<std::size_t>(parent)<animation.skeleton.size()){self(self,static_cast<std::size_t>(parent));global[index]=global[static_cast<std::size_t>(parent)]*local[index];}else global[index]=local[index];
+            animation.bonePalette[index]=global[index]*animation.skeleton[index].inverseBindPose;marks[index]=2;
+        };
+        for(std::size_t index=0;index<animation.skeleton.size();++index)evaluate(evaluate,index);
+    }
+
+    static void EvaluateTransitions(AnimationComponent& animation)
+    {
+        for (const auto& transition : animation.transitions)
+        {
+            if (!transition.fromState.empty() && transition.fromState != animation.currentState) continue;
+            if (transition.toState == animation.currentState) continue;
+            const auto parameter = animation.parameters.find(transition.parameter);
+            if (parameter == animation.parameters.end()) continue;
+            const bool condition = transition.greaterOrEqual ? parameter->second >= transition.threshold : parameter->second < transition.threshold;
+            if (condition) { Play(animation, transition.toState, transition.crossFadeSeconds); break; }
+        }
+    }
+
     static bool CrossedEventTime(
         const float eventTime,
         const float previousTime,

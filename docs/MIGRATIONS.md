@@ -177,3 +177,41 @@ B5 freezes the beta-facing schema contract in `docs/BETA_SCHEMA.md`:
 - Future versions should fail clearly until an explicit migration is written.
 
 `tools/run-migration-fixtures.ps1` writes the current migration fixture report and covers legacy array-root scenes, unversioned project/scene/prefab roots, asset GUID fallback, old-ID entity reference validation, missing reference warnings, and unknown component warnings.
+
+## RC Phase 4 Registration, Serialization, And Cooking
+
+Scene and prefab authoring formats remain at version `2`, but version `2` now carries a `componentVersions` object. Loads use explicit `0 -> 1 -> 2` migrations; unsupported steps and future versions fail with a diagnostic. Transform and Tag serialization now run through the shared registered serializer layer. Unknown entity fields are reported rather than silently accepted.
+
+Scene and prefab saves use a temporary file, flush and parse validation, replacement rename, and at most three timestamped `.recovery.*` backups. These are authoring files. They are distinct from runtime cooked data.
+
+Asset metadata advances from version `1` to version `2`. The editor migrates sidecars during scan and adds:
+
+- `settingsHash`
+- `outputs`
+- deterministic string-only `dependencies`
+
+Existing GUIDs are retained. Invalid dependency/output entries are reported and removed during migration. Source hash, settings hash, importer version, and cache existence determine whether import artifacts are regenerated.
+
+Cooked packages use `MiniEngineCookedAssetManifest` version `1` and `MECOOKED` envelope version `1`. A cooked manifest records platform/profile, GUID, source/settings/output hashes, importer version, dependencies, and package-relative output paths. `MiniEnginePlayer` rejects newer versions, malformed records, missing/cyclic dependencies, invalid payload lengths, and paths escaping the package root.
+
+## RC Phase 6 Optional Script Fields
+
+Scene and prefab version `2` add optional `ScriptComponent` fields without a format bump: package mode, `OnCreate`, `OnEnable`, `OnFixedUpdate`, `OnDisable`, `OnDestroy`, `OnEvent`, and `preserveStateOnReload`. Version-2 files without them use safe Lua 2.0 defaults. Runtime references, environments, debugger state, and lifecycle flags remain runtime-only. Cooked Lua payloads are real Lua bytecode and retain symbols unless metadata explicitly requests stripping.
+
+
+## RC Phases 11–12 Component Fields
+
+Scene/prefab format remains version `2`. `componentVersions.LightComponent` and `componentVersions.PostProcessVolumeComponent` advance to `2`; the additions are optional and old files use defaults.
+
+`LightComponent` version 2 adds spot inner angle, layer mask, shadow bias/normal bias, requested shadow resolution, and static-shadow-cache policy. `PostProcessVolumeComponent` version 2 adds per-property override bits, bloom threshold/soft knee, and FXAA. Existing `spotAngle` remains the outer cone. Existing LUT paths remain valid and may now reference `.cube` assets.
+
+Lightmap manifests advance to `MiniEngineLightmapBake` version `2` with input hash, linear colour-space declaration, geometry/AO/padding policy, generated-chart diagnostics, and atomic cache recovery. Version-1 atlas paths remain readable as ordinary texture references, but rebaking is recommended to gain deterministic cache validation.
+
+
+## RC Phase 13 Runtime Gameplay Fields
+
+Scene/prefab format remains version `2`. `componentVersions.AnimationComponent` advances to `3`; missing Phase 13 fields retain their runtime defaults.
+
+Animation version 3 adds named states, transitions, typed parameters, animation events, root-motion policy, skeletal hierarchy, per-bone tracks, and runtime palette inputs. Existing single-clip transform animation remains readable. Runtime palette matrices, transition timers, imported-resource handles, and preview state are not persisted.
+
+Phase 13 also adds optional backward-compatible fields for collider body/shape data, navigation agent dimensions/replanning, audio bus/priority/streaming, retained UI layout/focus/value state, and hierarchy parent/activation. Serialized hierarchy parents use old entity IDs and are remapped to generational handles during load. Missing or stale parents become roots with a warning; cycles are rejected.

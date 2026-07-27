@@ -1,0 +1,51 @@
+{
+  "activeScene": "Scenes/Main.scene",
+  "assetDir": "Assets",
+  "build": {
+    "scenes": [
+      {
+        "buildIndex": 0,
+        "included": true,
+        "sceneId": "visual-main"
+      },
+      {
+        "buildIndex": 1,
+        "included": true,
+        "sceneId": "visual-results"
+      }
+    ],
+    "startupSceneId": "visual-main"
+  },
+  "buildOutputDir": "PackagedBuild",
+  "buildProfile": {
+    "copyAssets": true,
+    "copyScripts": true,
+    "fullscreen": false,
+    "includeDebugConsole": true,
+    "profile": "Development",
+    "renderProfile": "Modern",
+    "windowHeight": 720,
+    "windowWidth": 1280
+  },
+  "configDir": "Config",
+  "engine": "MiniEngine",
+  "engineVersion": "0.1.0-alpha",
+  "format": "MiniEngineProject",
+  "name": "VisualGraphAcceptanceGame",
+  "runtimeId": "VisualGraphAcceptanceGame",
+  "sceneDir": "Scenes",
+  "scenes": [
+    {
+      "id": "visual-main",
+      "name": "Main",
+      "path": "Scenes/Main.scene"
+    },
+    {
+      "id": "visual-results",
+      "name": "Results",
+      "path": "Scenes/Results.scene"
+    }
+  ],
+  "startupScene": "Scenes/Main.scene",
+  "version": 1
+}

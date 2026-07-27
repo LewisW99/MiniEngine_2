@@ -1,0 +1,1 @@
+{"format":"MiniEngineBenchmarkScenario","version":1,"id":"streaming-traversal","seed":13005,"warmupFrames":60,"sampleFrames":900,"workload":{"entities":8000,"materials":64,"lights":16,"particles":1000,"streamingMegabytes":2048,"physicsBodies":0,"scriptInstances":0}}

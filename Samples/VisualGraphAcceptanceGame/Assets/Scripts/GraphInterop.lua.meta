@@ -1,0 +1,22 @@
+{
+    "cacheVersion": 1,
+    "dependencies": [],
+    "guid": "6e49-graph-interop",
+    "importCachePath": ".mini/cache/imports/6e49-graph-interop/GraphInterop.lua",
+    "importSettings": {},
+    "importedPath": "Assets/Scripts/GraphInterop.lua",
+    "importerVersion": 1,
+    "lastImportWarnings": [],
+    "lastWriteTime": 134292934171029651,
+    "outputs": [
+        ".mini/cache/imports/6e49-graph-interop/GraphInterop.lua",
+        ".mini/cache/thumbnails/6e49-graph-interop.json"
+    ],
+    "settingsHash": "08f44b07b5901a25",
+    "sourceHash": "5cd88e5de1e468f0",
+    "sourcePath": "Assets/Scripts/GraphInterop.lua",
+    "thumbnailCachePath": ".mini/cache/thumbnails/6e49-graph-interop.json",
+    "thumbnailStatus": "metadata-card ready",
+    "type": "Script",
+    "version": 2
+}

@@ -1,0 +1,259 @@
+{
+  "format": "MiniEngineVisualGraph",
+  "version": 2,
+  "guid": "7b10b198-graph-acceptance-game",
+  "kind": "EntityBehaviour",
+  "variables": [
+    {
+      "name": "score",
+      "type": "Int",
+      "default": 0
+    },
+    {
+      "name": "health",
+      "type": "Int",
+      "default": 100
+    }
+  ],
+  "dependencies": [
+    "f119-add-score",
+    "6e49-graph-interop",
+    "a7-visual-graph-acceptance-chime"
+  ],
+  "nodes": [
+    {
+      "guid": "start",
+      "type": "Event.Start",
+      "next": "start-sequence",
+      "editor": {
+        "position": [
+          0,
+          0
+        ]
+      }
+    },
+    {
+      "guid": "start-sequence",
+      "type": "Flow.Sequence",
+      "next": [
+        "audio-start",
+        "lua-start"
+      ],
+      "editor": {
+        "position": [
+          220,
+          0
+        ]
+      }
+    },
+    {
+      "guid": "audio-start",
+      "type": "Audio.Play",
+      "inputs": {
+        "clip": "Assets/Audio/sample_chime.wav"
+      },
+      "editor": {
+        "position": [
+          460,
+          -60
+        ]
+      }
+    },
+    {
+      "guid": "lua-start",
+      "type": "Lua.CallApproved",
+      "inputs": {
+        "function": "OnGraphGameStarted"
+      },
+      "editor": {
+        "position": [
+          460,
+          60
+        ]
+      }
+    },
+    {
+      "guid": "update",
+      "type": "Event.Update",
+      "next": "move",
+      "editor": {
+        "position": [
+          0,
+          180
+        ]
+      }
+    },
+    {
+      "guid": "move",
+      "type": "Entity.Translate",
+      "inputs": {
+        "delta": [
+          2.0,
+          0.0,
+          0.0
+        ],
+        "deltaTime": true
+      },
+      "editor": {
+        "position": [
+          220,
+          180
+        ]
+      }
+    },
+    {
+      "guid": "input",
+      "type": "Event.InputPressed",
+      "next": "spawn",
+      "editor": {
+        "position": [
+          0,
+          340
+        ]
+      }
+    },
+    {
+      "guid": "spawn",
+      "type": "Entity.Create",
+      "inputs": {
+        "position": [
+          0,
+          1,
+          0
+        ],
+        "target": "spawned"
+      },
+      "next": "ui-score",
+      "editor": {
+        "position": [
+          220,
+          340
+        ]
+      }
+    },
+    {
+      "guid": "ui-score",
+      "type": "UI.SetProperty",
+      "inputs": {
+        "property": "Score",
+        "value": {
+          "variable": "score"
+        }
+      },
+      "next": "publish-score",
+      "editor": {
+        "position": [
+          440,
+          340
+        ]
+      }
+    },
+    {
+      "guid": "publish-score",
+      "type": "Event.Publish",
+      "inputs": {
+        "name": "ScoreChanged",
+        "payload": "visual"
+      },
+      "editor": {
+        "position": [
+          660,
+          340
+        ]
+      }
+    },
+    {
+      "guid": "collision",
+      "type": "Event.Collision",
+      "event": "OnCollisionEnter",
+      "next": "collision-sequence",
+      "editor": {
+        "position": [
+          0,
+          500
+        ]
+      }
+    },
+    {
+      "guid": "collision-sequence",
+      "type": "Flow.Sequence",
+      "next": [
+        "audio-hit",
+        "destroy-hit"
+      ],
+      "editor": {
+        "position": [
+          220,
+          500
+        ]
+      }
+    },
+    {
+      "guid": "audio-hit",
+      "type": "Audio.Play",
+      "inputs": {
+        "clip": "Assets/Audio/sample_chime.wav"
+      },
+      "editor": {
+        "position": [
+          450,
+          450
+        ]
+      }
+    },
+    {
+      "guid": "destroy-hit",
+      "type": "Entity.Destroy",
+      "editor": {
+        "position": [
+          450,
+          550
+        ]
+      }
+    },
+    {
+      "guid": "trigger",
+      "type": "Event.Trigger",
+      "event": "OnTriggerEnter",
+      "next": "scene-load",
+      "editor": {
+        "position": [
+          0,
+          660
+        ]
+      }
+    },
+    {
+      "guid": "scene-load",
+      "type": "Scene.Load",
+      "inputs": {
+        "scene": "Results"
+      },
+      "editor": {
+        "position": [
+          220,
+          660
+        ]
+      }
+    }
+  ],
+  "links": [],
+  "comments": [
+    {
+      "guid": "acceptance",
+      "text": "Movement, collision, UI, audio, scene transition, spawn/despawn, reusable function and Lua interop",
+      "position": [
+        -40,
+        -80
+      ],
+      "size": [
+        980,
+        820
+      ]
+    }
+  ],
+  "compileSettings": {
+    "instructionBudget": 10000,
+    "debugSourceMap": true
+  }
+}

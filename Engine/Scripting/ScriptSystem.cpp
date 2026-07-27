@@ -1,6 +1,7 @@
 #include "pch.h"
 #include "ScriptSystem.h"
 #include "ScriptComponent.h"
+#include "ScriptApiRegistry.h"
 #include "VisualScriptRuntime.h"
 #include "../ECS/EntityManager.h"
 #include "../TransformSystem.h"
@@ -12,10 +13,14 @@
 #include <iostream>
 #include <optional>
 #include <sstream>
+#include <iomanip>
+#include <limits>
 #include <nlohmann/json.hpp>
 #include "../InputSystem.h"
 #include "../PhysicsSystem.h"
 #include "../Components/AudioListenerComponent.h"
+#include "../Components/AnimationComponent.h"
+#include "../Systems/AnimationSystem.h"
 #include "../Components/ColliderComponent.h"
 #include "../Components/DialogueComponent.h"
 #include "../Components/LightComponent.h"
@@ -47,6 +52,115 @@ extern "C"
 
 static ScriptSystem* s_Instance = nullptr;
 static ScriptSystem* g_ScriptSystem = nullptr;
+
+static std::uint64_t g_RemainingInstructionBudget = 0;
+
+static void OpenProjectLibraries(lua_State* L, const bool trustedProject)
+{
+    if (trustedProject)
+    {
+        luaL_openlibs(L);
+        return;
+    }
+    const luaL_Reg safeLibraries[] = {
+        { LUA_GNAME, luaopen_base }, { LUA_COLIBNAME, luaopen_coroutine },
+        { LUA_TABLIBNAME, luaopen_table }, { LUA_STRLIBNAME, luaopen_string },
+        { LUA_MATHLIBNAME, luaopen_math }, { LUA_UTF8LIBNAME, luaopen_utf8 }, { nullptr, nullptr }
+    };
+    for (const luaL_Reg* library = safeLibraries; library->func != nullptr; ++library)
+    {
+        luaL_requiref(L, library->name, library->func, 1);
+        lua_pop(L, 1);
+    }
+}
+
+static void LuaInstructionBudgetHook(lua_State* L, lua_Debug*)
+{
+    constexpr std::uint64_t HookInterval = 1000;
+    if (g_RemainingInstructionBudget <= HookInterval)
+    {
+        g_RemainingInstructionBudget = 0;
+        luaL_error(L, "MiniEngine script instruction budget exceeded");
+        return;
+    }
+    g_RemainingInstructionBudget -= HookInterval;
+}
+
+static int LuaDumpWriter(lua_State*, const void* data, const size_t size, void* userData)
+{
+    auto* output = static_cast<std::vector<char>*>(userData);
+    const auto* bytes = static_cast<const char*>(data);
+    output->insert(output->end(), bytes, bytes + size);
+    return 0;
+}
+
+static std::string HashScriptText(const std::string& text)
+{
+    std::uint64_t hash = 14695981039346656037ull;
+    for (const unsigned char byte : text) { hash ^= byte; hash *= 1099511628211ull; }
+    std::ostringstream stream;
+    stream << std::hex << std::setfill('0') << std::setw(16) << hash;
+    return stream.str();
+}
+
+static nlohmann::json LuaValueToJson(lua_State* L, int index, const int depth)
+{
+    if (depth > 8) return nullptr;
+    index = lua_absindex(L, index);
+    switch (lua_type(L, index))
+    {
+    case LUA_TNIL: return nullptr;
+    case LUA_TBOOLEAN: return lua_toboolean(L, index) != 0;
+    case LUA_TNUMBER:
+        return lua_isinteger(L, index) ? nlohmann::json(lua_tointeger(L, index)) : nlohmann::json(lua_tonumber(L, index));
+    case LUA_TSTRING: return std::string(lua_tostring(L, index));
+    case LUA_TTABLE:
+    {
+        nlohmann::json result = nlohmann::json::object();
+        lua_pushnil(L);
+        while (lua_next(L, index) != 0)
+        {
+            if (lua_type(L, -2) == LUA_TSTRING)
+            {
+                const char* key = lua_tostring(L, -2);
+                if (key != nullptr) result[key] = LuaValueToJson(L, -1, depth + 1);
+            }
+            lua_pop(L, 1);
+        }
+        return result;
+    }
+    default: return nullptr;
+    }
+}
+
+static void PushJsonToLua(lua_State* L, const nlohmann::json& value, const int depth = 0)
+{
+    if (depth > 8 || value.is_null()) { lua_pushnil(L); return; }
+    if (value.is_boolean()) { lua_pushboolean(L, value.get<bool>()); return; }
+    if (value.is_number_integer()) { lua_pushinteger(L, value.get<lua_Integer>()); return; }
+    if (value.is_number()) { lua_pushnumber(L, value.get<lua_Number>()); return; }
+    if (value.is_string()) { lua_pushstring(L, value.get_ref<const std::string&>().c_str()); return; }
+    lua_newtable(L);
+    if (value.is_object())
+    {
+        for (const auto& [key, child] : value.items())
+        {
+            PushJsonToLua(L, child, depth + 1);
+            lua_setfield(L, -2, key.c_str());
+        }
+    }
+}
+
+static nlohmann::json CaptureScriptState(lua_State* L, const int environmentRef)
+{
+    if (L == nullptr || environmentRef == LUA_REFNIL || environmentRef == LUA_NOREF) return nlohmann::json::object();
+    lua_rawgeti(L, LUA_REGISTRYINDEX, environmentRef);
+    if (!lua_istable(L, -1)) { lua_pop(L, 1); return nlohmann::json::object(); }
+    lua_getfield(L, -1, "State");
+    nlohmann::json state = lua_istable(L, -1) ? LuaValueToJson(L, -1, 0) : nlohmann::json::object();
+    lua_pop(L, 2);
+    return state.is_object() ? state : nlohmann::json::object();
+}
 
 static nlohmann::json& GetLuaSaveState()
 {
@@ -131,6 +245,9 @@ static int Lua_AudioPlayOneShot(lua_State* L);
 static int Lua_AudioSetVolume(lua_State* L);
 static int Lua_AudioSetPitch(lua_State* L);
 static int Lua_AudioSetBusVolume(lua_State* L);
+static int Lua_AnimationPlay(lua_State* L);
+static int Lua_AnimationSetParameter(lua_State* L);
+static int Lua_AnimationSetRootMotion(lua_State* L);
 static int Lua_SceneLoadByBuildIndex(lua_State* L);
 static int Lua_SceneLoadByName(lua_State* L);
 static int Lua_SaveSetBool(lua_State* L);
@@ -144,6 +261,50 @@ static int Lua_SaveLoadSlot(lua_State* L);
 static int Lua_DialogueGetEntryCount(lua_State* L);
 static int Lua_DialogueGetEntryByIndex(lua_State* L);
 static int Lua_DialogueGetEntryText(lua_State* L);
+bool ScriptSystem::IsApiFunctionBound(const std::string& qualifiedName) const
+{
+    if (m_L == nullptr) return false;
+    const auto separator = qualifiedName.find('.');
+    if (separator == std::string::npos)
+    {
+        lua_getglobal(m_L, qualifiedName.c_str());
+        const bool found = lua_isfunction(m_L, -1); lua_pop(m_L, 1); return found;
+    }
+    const std::string module = qualifiedName.substr(0, separator);
+    const std::string function = qualifiedName.substr(separator + 1);
+    lua_getglobal(m_L, module.c_str());
+    if (!lua_istable(m_L, -1)) { lua_pop(m_L, 1); return false; }
+    lua_getfield(m_L, -1, function.c_str());
+    const bool found = lua_isfunction(m_L, -1);
+    lua_pop(m_L, 2);
+    return found;
+}
+
+bool ScriptSystem::GenerateApiArtifacts(
+    const std::filesystem::path& documentation,
+    const std::filesystem::path& stub) const
+{
+    const std::vector<ComponentMetadata> metadata = components != nullptr
+        ? components->GetAllMetadata()
+        : std::vector<ComponentMetadata>{};
+    return ScriptApiRegistry::GenerateDocumentation(documentation, metadata) &&
+        ScriptApiRegistry::GenerateLanguageServerStub(stub, metadata);
+}
+
+std::size_t ScriptSystem::GetLuaMemoryBytes() const
+{
+    if (m_L == nullptr) return 0;
+    return static_cast<std::size_t>(lua_gc(m_L, LUA_GCCOUNT)) * 1024u +
+        static_cast<std::size_t>(lua_gc(m_L, LUA_GCCOUNTB));
+}
+
+std::string ScriptSystem::GetSerializableStateJson(const ScriptComponent& script) const
+{
+    return CaptureScriptState(m_L, script.Environment).dump();
+}
+
+static int Lua_GraphPublish(lua_State* L);
+static int Lua_EngineApiVersion(lua_State* L);
 
 static PhysicsComponent* GetPhysics(Entity e)
 {
@@ -221,6 +382,13 @@ static AudioSourceComponent* GetAudioSource(Entity e)
     return &comps->GetComponent<AudioSourceComponent>(e);
 }
 
+static AnimationComponent* GetAnimation(Entity e)
+{
+    auto* comps = ScriptSystem::Get().GetComponents();
+    if (comps == nullptr || !comps->HasComponent<AnimationComponent>(e)) return nullptr;
+    return &comps->GetComponent<AnimationComponent>(e);
+}
+
 static DialogueComponent* GetDialogue(Entity e)
 {
     auto* comps = ScriptSystem::Get().GetComponents();
@@ -257,33 +425,6 @@ static void PushVec3(lua_State* L, const float x, const float y, const float z)
     lua_pushnumber(L, x);
     lua_pushnumber(L, y);
     lua_pushnumber(L, z);
-}
-
-template<typename T>
-static void RemoveComponentIfPresent(ComponentManager& components, const Entity entity)
-{
-    if (components.HasComponent<T>(entity))
-    {
-        components.RemoveComponent<T>(entity);
-    }
-}
-
-static void DestroyKnownComponents(ComponentManager& components, const Entity entity)
-{
-    RemoveComponentIfPresent<TransformComponent>(components, entity);
-    RemoveComponentIfPresent<MeshComponent>(components, entity);
-    RemoveComponentIfPresent<MaterialComponent>(components, entity);
-    RemoveComponentIfPresent<LightComponent>(components, entity);
-    RemoveComponentIfPresent<TagComponent>(components, entity);
-    RemoveComponentIfPresent<PhysicsComponent>(components, entity);
-    RemoveComponentIfPresent<ColliderComponent>(components, entity);
-    RemoveComponentIfPresent<PopulationComponent>(components, entity);
-    RemoveComponentIfPresent<RuntimeUIComponent>(components, entity);
-    RemoveComponentIfPresent<ScriptComponent>(components, entity);
-    RemoveComponentIfPresent<AudioSourceComponent>(components, entity);
-    RemoveComponentIfPresent<AudioListenerComponent>(components, entity);
-    RemoveComponentIfPresent<PlayerControllerComponent>(components, entity);
-    RemoveComponentIfPresent<CameraFollowComponent>(components, entity);
 }
 
 static bool HasNamedComponent(ComponentManager& components, const Entity entity, const std::string& name)
@@ -376,7 +517,10 @@ static std::optional<ScriptError> ParseLuaError(
         return std::nullopt;
 
     linePos += 3;
-    err.line = std::stoi(luaError.substr(linePos));
+    const size_t lineEnd = luaError.find(':', linePos);
+    if (lineEnd == std::string::npos) return std::nullopt;
+    try { err.line = std::stoi(luaError.substr(linePos, lineEnd - linePos)); }
+    catch (const std::exception&) { err.line = -1; }
 
     size_t msgPos = luaError.find(":", linePos);
     if (msgPos != std::string::npos)
@@ -527,7 +671,11 @@ void ScriptSystem::Init(ComponentManager* cm, EntityManager* em)
     entityManager = em;
 
     m_L = luaL_newstate();
-    luaL_openlibs(m_L);
+    if (m_L == nullptr)
+    {
+        throw std::runtime_error("Could not create Lua state");
+    }
+    OpenProjectLibraries(m_L, m_Security.trustedProject);
 
     // ---------------- Transform API ----------------
     lua_newtable(m_L);
@@ -672,6 +820,12 @@ void ScriptSystem::Init(ComponentManager* cm, EntityManager* em)
     lua_setglobal(m_L, "Audio");
 
     lua_newtable(m_L);
+    lua_pushcfunction(m_L, Lua_AnimationPlay); lua_setfield(m_L, -2, "Play");
+    lua_pushcfunction(m_L, Lua_AnimationSetParameter); lua_setfield(m_L, -2, "SetParameter");
+    lua_pushcfunction(m_L, Lua_AnimationSetRootMotion); lua_setfield(m_L, -2, "SetRootMotion");
+    lua_setglobal(m_L, "Animation");
+
+    lua_newtable(m_L);
     lua_pushcfunction(m_L, Lua_SceneLoadByBuildIndex);
     lua_setfield(m_L, -2, "LoadByBuildIndex");
     lua_pushcfunction(m_L, Lua_SceneLoadByName);
@@ -706,7 +860,17 @@ void ScriptSystem::Init(ComponentManager* cm, EntityManager* em)
     lua_setfield(m_L, -2, "GetEntryText");
     lua_setglobal(m_L, "Dialogue");
 
-    EventBus::Subscribe("UIButtonClicked", [this](const EngineEvent& event)
+    lua_newtable(m_L);
+    lua_pushcfunction(m_L, Lua_GraphPublish);
+    lua_setfield(m_L, -2, "Publish");
+    lua_setglobal(m_L, "Graph");
+
+    lua_newtable(m_L);
+    lua_pushcfunction(m_L, Lua_EngineApiVersion);
+    lua_setfield(m_L, -2, "ApiVersion");
+    lua_setglobal(m_L, "Engine");
+
+    m_EventSubscriptions.push_back(EventBus::Subscribe("UIButtonClicked", [this](const EngineEvent& event)
         {
             if (!event.payload.empty())
             {
@@ -724,9 +888,9 @@ void ScriptSystem::Init(ComponentManager* cm, EntityManager* em)
             {
                 EditorConsole::Warn("[Lua] UI button click ignored because no function is bound.");
             }
-        });
+        }));
 
-    EventBus::Subscribe("AnimationLuaEvent", [this](const EngineEvent& event)
+    m_EventSubscriptions.push_back(EventBus::Subscribe("AnimationLuaEvent", [this](const EngineEvent& event)
         {
             if (event.payload.empty())
             {
@@ -739,7 +903,49 @@ void ScriptSystem::Init(ComponentManager* cm, EntityManager* em)
                 EditorConsole::Warn("[Lua] Animation event '" + event.message +
                     "' could not invoke '" + event.payload + "' on entity " + std::to_string(entity.id) + ".");
             }
-        });
+        }));
+
+    m_EventSubscriptions.push_back(EventBus::Subscribe("ScriptEvent", [this](const EngineEvent& event)
+        {
+            if (components == nullptr || entityManager == nullptr) return;
+            for (EntityID id = 0; id < entityManager->GetMaxEntities(); ++id)
+            {
+                const Entity entity = entityManager->GetEntity(id);
+                if (!entityManager->IsAlive(entity) || !components->HasComponent<ScriptComponent>(entity)) continue;
+                auto& script = components->GetComponent<ScriptComponent>(entity);
+                if (script.LogicMode == ScriptLogicMode::Lua && script.UseOnEvent)
+                    NotifyEvent(entity, script, event.message, event.payload);
+            }
+        }));
+
+    m_EventSubscriptions.push_back(EventBus::Subscribe("VisualCallLua", [this](const EngineEvent& event)
+        {
+            if (components == nullptr || entityManager == nullptr || event.message.empty()) return;
+            bool invoked = false;
+            for (EntityID id = 0; id < entityManager->GetMaxEntities(); ++id)
+            {
+                const Entity target = entityManager->GetEntity(id);
+                if (!entityManager->IsAlive(target) || !components->HasComponent<ScriptComponent>(target)) continue;
+                const auto& script = components->GetComponent<ScriptComponent>(target);
+                if (script.LogicMode == ScriptLogicMode::Lua && script.Enabled && script.Environment != LUA_REFNIL)
+                    invoked = CallNamedFunction(event.message, target, false) || invoked;
+            }
+            if (!invoked) EditorConsole::Warn("[VisualScript] Approved Lua function '" + event.message + "' was not found in a live Lua script instance.");
+        }));
+
+    m_EventSubscriptions.push_back(EventBus::Subscribe("VisualGraphEvent", [this](const EngineEvent& event)
+        {
+            if (components == nullptr || entityManager == nullptr) return;
+            for (EntityID id = 0; id < entityManager->GetMaxEntities(); ++id)
+            {
+                const Entity entity = entityManager->GetEntity(id);
+                if (!entityManager->IsAlive(entity) || !components->HasComponent<ScriptComponent>(entity)) continue;
+                auto& script = components->GetComponent<ScriptComponent>(entity);
+                if (script.LogicMode != ScriptLogicMode::Visual || script.VisualGraphPath.empty()) continue;
+                const auto result = VisualScriptRuntime::ExecuteEvent(script.VisualGraphPath, event.message, entity, 0.0f, entityManager, components);
+                if (!result.success) EditorConsole::Error("[VisualScript] " + result.message);
+            }
+        }));
 }
 
 bool ScriptSystem::CallNamedFunction(const std::string& functionName, const Entity entity, const bool includeUiArguments)
@@ -761,7 +967,7 @@ bool ScriptSystem::CallNamedFunction(const std::string& functionName, const Enti
         return false;
     }
 
-    const auto& script = components->GetComponent<ScriptComponent>(entity);
+    auto& script = components->GetComponent<ScriptComponent>(entity);
     if (script.ScriptPath.empty())
     {
         EditorConsole::Error("[Lua] UI callback ignored because the button Script component has no script path.");
@@ -818,12 +1024,18 @@ bool ScriptSystem::CallNamedFunction(const std::string& functionName, const Enti
         }
     }
 
-    if (lua_pcall(m_L, argCount, 0, errFunc) != LUA_OK)
+    BeginBudget();
+    ++m_CallbackDepth;
+    const int result = lua_pcall(m_L, argCount, 0, errFunc);
+    --m_CallbackDepth;
+    EndBudget();
+    if (result != LUA_OK)
     {
-        const char* err = lua_tostring(m_L, -1);
-        EditorConsole::Error(err != nullptr ? err : "[Lua] UI callback failed.");
+        const char* error = lua_tostring(m_L, -1);
+        const std::string message = error != nullptr ? error : "[Lua] Named callback failed.";
         lua_pop(m_L, 1);
         lua_remove(m_L, errFunc);
+        RecordRuntimeError(script, entity, functionName.c_str(), message);
         return false;
     }
 
@@ -833,21 +1045,27 @@ bool ScriptSystem::CallNamedFunction(const std::string& functionName, const Enti
 
 void ScriptSystem::Shutdown()
 {
-    if (m_L != nullptr)
+    if (m_L != nullptr && components != nullptr && entityManager != nullptr)
     {
-        lua_close(m_L);
-        m_L = nullptr;
+        for (EntityID id = 0; id < entityManager->GetMaxEntities(); ++id)
+        {
+            const Entity entity = entityManager->GetEntity(id);
+            if (!entityManager->IsAlive(entity) || !components->HasComponent<ScriptComponent>(entity)) continue;
+            auto& script = components->GetComponent<ScriptComponent>(entity);
+            NotifyDestroy(entity, script);
+            ReleaseScriptRefs(script);
+        }
     }
-    if (s_Instance == this)
-    {
-        s_Instance = nullptr;
-    }
-    if (g_ScriptSystem == this)
-    {
-        g_ScriptSystem = nullptr;
-    }
+    for (const std::uint64_t subscription : m_EventSubscriptions) EventBus::Unsubscribe(subscription);
+    m_EventSubscriptions.clear();
+    if (m_L != nullptr) { lua_close(m_L); m_L = nullptr; }
+    if (s_Instance == this) s_Instance = nullptr;
+    if (g_ScriptSystem == this) g_ScriptSystem = nullptr;
     components = nullptr;
     entityManager = nullptr;
+    m_CompiledScripts.clear();
+    m_DeferredDestroy.clear();
+    m_FrameActive = false;
 }
 
 int ScriptSystem::GetFunctionRef(const char* name)
@@ -891,26 +1109,61 @@ int ScriptSystem::GetFunctionRefFromEnvironment(const int environmentRef, const 
 
 void ScriptSystem::ReleaseScriptRefs(ScriptComponent& script)
 {
-    if (m_L == nullptr)
-    {
-        return;
-    }
-
-    auto unref = [this](int& ref) {
-        if (ref != LUA_REFNIL && ref != LUA_NOREF)
+    if (m_L == nullptr) return;
+    auto unref = [this](int& ref)
         {
-            luaL_unref(m_L, LUA_REGISTRYINDEX, ref);
-        }
-        ref = LUA_REFNIL;
+            if (ref != LUA_REFNIL && ref != LUA_NOREF) luaL_unref(m_L, LUA_REGISTRYINDEX, ref);
+            ref = LUA_REFNIL;
         };
+    unref(script.OnCreate); unref(script.OnEnable); unref(script.OnStart); unref(script.OnUpdate);
+    unref(script.OnFixedUpdate); unref(script.OnDisable); unref(script.OnDestroy);
+    unref(script.OnCollisionEnter); unref(script.OnCollisionStay); unref(script.OnCollisionExit);
+    unref(script.OnTriggerEnter); unref(script.OnTriggerStay); unref(script.OnTriggerExit);
+    unref(script.OnInput); unref(script.OnEvent); unref(script.Environment);
+}
 
-    unref(script.OnStart);
-    unref(script.OnUpdate);
-    unref(script.OnDestroy);
-    unref(script.OnTriggerEnter);
-    unref(script.OnTriggerStay);
-    unref(script.OnTriggerExit);
-    unref(script.Environment);
+bool ScriptSystem::LoadCompiledChunk(
+    const std::filesystem::path& fullPath,
+    const std::string& scriptPath,
+    std::string& errorOut)
+{
+    std::error_code ec;
+    const auto writeTime = std::filesystem::last_write_time(fullPath, ec);
+    if (ec) { errorOut = "Could not read script timestamp: " + fullPath.string(); return false; }
+    auto cached = m_CompiledScripts.find(scriptPath);
+    if (cached == m_CompiledScripts.end() || cached->second.writeTime != writeTime)
+    {
+        std::ifstream file(fullPath, std::ios::binary);
+        if (!file.is_open()) { errorOut = "Could not open script: " + fullPath.string(); return false; }
+        const std::string source((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+        if (luaL_loadbufferx(m_L, source.data(), source.size(), scriptPath.c_str(), "t") != LUA_OK)
+        {
+            const char* error = lua_tostring(m_L, -1);
+            errorOut = error != nullptr ? error : "Lua compile failed";
+            lua_pop(m_L, 1);
+            return false;
+        }
+        CompiledScript compiled;
+        compiled.writeTime = writeTime;
+        compiled.sourceHash = HashScriptText(source);
+        if (lua_dump(m_L, LuaDumpWriter, &compiled.bytecode, 0) != 0 || compiled.bytecode.empty())
+        {
+            lua_pop(m_L, 1);
+            errorOut = "Could not cache compiled Lua chunk";
+            return false;
+        }
+        lua_pop(m_L, 1);
+        cached = m_CompiledScripts.insert_or_assign(scriptPath, std::move(compiled)).first;
+        ++m_CompileCount;
+    }
+    if (luaL_loadbufferx(m_L, cached->second.bytecode.data(), cached->second.bytecode.size(), scriptPath.c_str(), "b") != LUA_OK)
+    {
+        const char* error = lua_tostring(m_L, -1);
+        errorOut = error != nullptr ? error : "Cached Lua bytecode load failed";
+        lua_pop(m_L, 1);
+        return false;
+    }
+    return true;
 }
 
 void ScriptSystem::LoadScript(ScriptComponent& script)
@@ -918,25 +1171,17 @@ void ScriptSystem::LoadScript(ScriptComponent& script)
     if (script.LogicMode == ScriptLogicMode::Visual)
     {
         ReleaseScriptRefs(script);
-        script.Enabled = true;
-        script.Started = false;
-        script.HasError = false;
-        script.LastError.clear();
-        script.LastErrorFunction.clear();
-        script.LastErrorLine = -1;
+        script.Enabled = true; script.Created = false; script.EnableNotified = false; script.Started = false;
+        script.HasError = false; script.LastError.clear(); script.LastErrorFunction.clear(); script.LastErrorLine = -1;
         if (!script.VisualGraphPath.empty())
         {
             std::string graphError;
             if (!VisualScriptRuntime::ValidateGraph(script.VisualGraphPath, graphError))
             {
-                script.HasError = true;
-                script.Enabled = false;
-                script.LastError = graphError;
-                script.LastErrorFunction = "LoadVisualGraph";
-                m_LastReloadSucceeded = false;
+                script.HasError = true; script.Enabled = false; script.LastError = graphError;
+                script.LastErrorFunction = "LoadVisualGraph"; m_LastReloadSucceeded = false;
                 m_LastReloadMessage = "[VisualScript] Failed to load graph: " + graphError;
-                EditorConsole::Error(m_LastReloadMessage);
-                return;
+                EditorConsole::Error(m_LastReloadMessage); return;
             }
         }
         m_LastReloadSucceeded = true;
@@ -944,380 +1189,486 @@ void ScriptSystem::LoadScript(ScriptComponent& script)
         return;
     }
 
-    if (!m_L)
-    {
-        EditorConsole::Error("[ScriptSystem] Lua state is NULL");
-        script.HasError = true;
-        script.Enabled = false;
-        script.LastError = "Lua state is NULL";
-        script.LastErrorFunction = "LoadScript";
-        script.LastErrorLine = -1;
-        return;
-    }
+    auto fail = [&](const std::string& message, const int line = -1)
+        {
+            script.HasError = true; script.Enabled = false; script.LastError = message;
+            script.LastErrorFunction = "LoadScript"; script.LastErrorLine = line;
+            m_LastReloadSucceeded = false; m_LastReloadMessage = "[Lua] Failed to load script: " + script.ScriptPath;
+            EditorConsole::Error(message, script.ScriptPath, line);
+        };
+    if (m_L == nullptr) { fail("Lua state is NULL"); return; }
+    if (!ProjectContext::HasActiveProjectRoot()) { fail("No active project"); return; }
 
-    if (!ProjectContext::HasActiveProjectRoot())
-    {
-        EditorConsole::Error("[ScriptSystem] No active project");
-        script.HasError = true;
-        script.Enabled = false;
-        script.LastError = "No active project";
-        script.LastErrorFunction = "LoadScript";
-        script.LastErrorLine = -1;
-        return;
-    }
+    const std::filesystem::path fullPath = ProjectContext::ResolveAssetPath(script.ScriptPath);
+    if (!std::filesystem::exists(fullPath)) { fail("Script not found: " + fullPath.string()); return; }
 
+    const nlohmann::json preservedState = script.PreserveStateOnReload
+        ? CaptureScriptState(m_L, script.Environment)
+        : nlohmann::json::object();
     ReleaseScriptRefs(script);
-
-    std::filesystem::path fullPath =
-        ProjectContext::ResolveAssetPath(script.ScriptPath);
-
-    if (!std::filesystem::exists(fullPath))
-    {
-        EditorConsole::Error(
-            "[Lua] Script not found: " + fullPath.string());
-        script.HasError = true;
-        script.Enabled = false;
-        script.LastError = "Script not found: " + fullPath.string();
-        script.LastErrorFunction = "LoadScript";
-        script.LastErrorLine = -1;
-        return;
-    }
 
     lua_pushcfunction(m_L, LuaTraceback);
     const int errFunc = lua_gettop(m_L);
-
-    if (luaL_loadfile(m_L, fullPath.string().c_str()) != LUA_OK)
+    std::string compileError;
+    if (!LoadCompiledChunk(fullPath, script.ScriptPath, compileError))
     {
-        const char* err = lua_tostring(m_L, -1);
-        std::string errStr = err ? err : "[Lua] Unknown script error";
-        m_LastReloadSucceeded = false;
-        m_LastReloadMessage = "[Lua] Failed to load script: " + script.ScriptPath;
-
-        if (auto parsed = ParseLuaError(errStr, script.ScriptPath, false))
-        {
-            EditorConsole::Error(
-                errStr,
-                parsed->scriptPath,
-                parsed->line
-            );
-
-            m_Errors.push_back(*parsed);
-            script.LastErrorLine = parsed->line;
-        }
-        else
-        {
-            EditorConsole::Error(errStr);
-            script.LastErrorLine = -1;
-        }
-
-        script.HasError = true;
-        script.Enabled = false;
-        script.LastError = errStr;
-        script.LastErrorFunction = "LoadScript";
-        lua_pop(m_L, 1);
         lua_remove(m_L, errFunc);
-        return;
+        int line = -1;
+        if (auto parsed = ParseLuaError(compileError, script.ScriptPath, false))
+        {
+            line = parsed->line; m_Errors.push_back(*parsed);
+        }
+        fail(compileError, line); return;
     }
 
     lua_newtable(m_L);
     const int environmentIndex = lua_gettop(m_L);
-
+    PushJsonToLua(m_L, preservedState);
+    lua_setfield(m_L, environmentIndex, "State");
     lua_newtable(m_L);
     lua_getglobal(m_L, "_G");
     lua_setfield(m_L, -2, "__index");
     lua_setmetatable(m_L, environmentIndex);
-
     lua_pushvalue(m_L, environmentIndex);
-    if (lua_setupvalue(m_L, -3, 1) == nullptr)
-    {
-        lua_pop(m_L, 1);
-    }
-
+    if (lua_setupvalue(m_L, -3, 1) == nullptr) lua_pop(m_L, 1);
     lua_pushvalue(m_L, environmentIndex);
     script.Environment = luaL_ref(m_L, LUA_REGISTRYINDEX);
     lua_remove(m_L, environmentIndex);
 
-    if (lua_pcall(m_L, 0, 0, errFunc) != LUA_OK)
+    BeginBudget();
+    ++m_CallbackDepth;
+    const int callResult = lua_pcall(m_L, 0, 0, errFunc);
+    --m_CallbackDepth;
+    EndBudget();
+    if (callResult != LUA_OK)
     {
-        const char* err = lua_tostring(m_L, -1);
-        std::string errStr = err ? err : "[Lua] Unknown script error";
-        m_LastReloadSucceeded = false;
-        m_LastReloadMessage = "[Lua] Failed to load script: " + script.ScriptPath;
-
-        if (auto parsed = ParseLuaError(errStr, script.ScriptPath, false))
-        {
-            EditorConsole::Error(
-                errStr,
-                parsed->scriptPath,
-                parsed->line
-            );
-
-            m_Errors.push_back(*parsed);
-            script.LastErrorLine = parsed->line;
-        }
-        else
-        {
-            EditorConsole::Error(errStr);
-            script.LastErrorLine = -1;
-        }
-
-        script.HasError = true;
-        script.Enabled = false;
-        script.LastError = errStr;
-        script.LastErrorFunction = "LoadScript";
-        lua_pop(m_L, 1);
-        lua_remove(m_L, errFunc);
-        ReleaseScriptRefs(script);
-        return;
+        const char* error = lua_tostring(m_L, -1);
+        const std::string message = error != nullptr ? error : "Unknown Lua load error";
+        lua_pop(m_L, 1); lua_remove(m_L, errFunc);
+        ReleaseScriptRefs(script); fail(message); return;
     }
-
     lua_remove(m_L, errFunc);
 
+    script.OnCreate = GetFunctionRefFromEnvironment(script.Environment, "OnCreate");
+    script.OnEnable = GetFunctionRefFromEnvironment(script.Environment, "OnEnable");
     script.OnStart = GetFunctionRefFromEnvironment(script.Environment, "OnStart");
     script.OnUpdate = GetFunctionRefFromEnvironment(script.Environment, "OnUpdate");
+    script.OnFixedUpdate = GetFunctionRefFromEnvironment(script.Environment, "OnFixedUpdate");
+    script.OnDisable = GetFunctionRefFromEnvironment(script.Environment, "OnDisable");
     script.OnDestroy = GetFunctionRefFromEnvironment(script.Environment, "OnDestroy");
+    script.OnCollisionEnter = GetFunctionRefFromEnvironment(script.Environment, "OnCollisionEnter");
+    script.OnCollisionStay = GetFunctionRefFromEnvironment(script.Environment, "OnCollisionStay");
+    script.OnCollisionExit = GetFunctionRefFromEnvironment(script.Environment, "OnCollisionExit");
     script.OnTriggerEnter = GetFunctionRefFromEnvironment(script.Environment, "OnTriggerEnter");
     script.OnTriggerStay = GetFunctionRefFromEnvironment(script.Environment, "OnTriggerStay");
     script.OnTriggerExit = GetFunctionRefFromEnvironment(script.Environment, "OnTriggerExit");
-    script.Started = false;
-    script.Enabled = true;
-    script.HasError = false;
-    script.LastError.clear();
-    script.LastErrorFunction.clear();
-    script.LastErrorLine = -1;
+    script.OnInput = GetFunctionRefFromEnvironment(script.Environment, "OnInput");
+    script.OnEvent = GetFunctionRefFromEnvironment(script.Environment, "OnEvent");
+    script.Created = false; script.EnableNotified = false; script.Started = false; script.Enabled = true;
+    script.HasError = false; script.LastError.clear(); script.LastErrorFunction.clear(); script.LastErrorLine = -1;
     m_LastWriteTimes[script.ScriptPath] = std::filesystem::last_write_time(fullPath);
-    m_LastReloadSucceeded = true;
-    m_LastReloadMessage = "[Lua] Loaded script: " + script.ScriptPath;
-
-    EditorConsole::Log(
-        "[Lua] Loaded script: " + script.ScriptPath);
+    m_LastReloadSucceeded = true; m_LastReloadMessage = "[Lua] Loaded script: " + script.ScriptPath;
+    EditorConsole::Log(m_LastReloadMessage);
 }
 
-
-bool ScriptSystem::CallFunction(ScriptComponent& script, const int fnRef, const Entity entity, const float dt, const char* functionName)
+void ScriptSystem::BeginBudget()
 {
-    if (fnRef == LUA_REFNIL)
-        return true;
+    g_RemainingInstructionBudget = std::max<std::uint64_t>(1000, m_Security.instructionBudget);
+    lua_sethook(m_L, LuaInstructionBudgetHook, LUA_MASKCOUNT, 1000);
+}
 
-    // Push error handler
-    lua_pushcfunction(m_L, LuaTraceback);
-    int errFunc = lua_gettop(m_L);
+void ScriptSystem::EndBudget()
+{
+    if (m_L != nullptr) lua_sethook(m_L, nullptr, 0, 0);
+    g_RemainingInstructionBudget = 0;
+}
 
-    // Push function
-    lua_rawgeti(m_L, LUA_REGISTRYINDEX, fnRef);
+bool ScriptSystem::IsBreakpoint(const std::string& scriptPath, const std::string& callback) const
+{
+    return m_Breakpoints.contains(scriptPath + "::" + callback);
+}
 
-    // Push self
-    LuaEntity* le = (LuaEntity*)lua_newuserdata(m_L, sizeof(LuaEntity));
-    le->entity = entity;
+void ScriptSystem::SetBreakpoint(const std::string& scriptPath, const std::string& callback, const bool enabled)
+{
+    const std::string key = scriptPath + "::" + callback;
+    if (enabled) m_Breakpoints.insert(key); else m_Breakpoints.erase(key);
+}
 
-    // Push dt
-    lua_pushnumber(m_L, dt);
-
-    // Call function with error handler
-    if (lua_pcall(m_L, 2, 0, errFunc) != LUA_OK)
+void ScriptSystem::CaptureDebugger(
+    const Entity entity,
+    const ScriptComponent& script,
+    const char* callback,
+    const std::string& error)
+{
+    m_Debugger = {};
+    m_Debugger.paused = m_Security.pauseOnError;
+    m_Debugger.entity = entity;
+    m_Debugger.callback = callback != nullptr ? callback : "<unknown>";
+    m_Debugger.message = error;
+    std::istringstream lines(error);
+    std::string line;
+    while (std::getline(lines, line))
     {
-        const char* err = lua_tostring(m_L, -1);
-        std::string errStr = err ? err : "[Lua] Runtime error";
+        if (line.find(':') == std::string::npos) continue;
+        m_Debugger.callStack.push_back({ m_Debugger.callback, script.ScriptPath, script.LastErrorLine });
+        if (m_Debugger.callStack.size() >= 32) break;
+    }
+    if (m_Debugger.callStack.empty())
+        m_Debugger.callStack.push_back({ m_Debugger.callback, script.ScriptPath, script.LastErrorLine });
+    const nlohmann::json state = CaptureScriptState(m_L, script.Environment);
+    for (const auto& [key, value] : state.items()) m_Debugger.locals[key] = value.dump();
+}
 
-        if (auto parsed = ParseLuaError(errStr, "<runtime>", true))
-        {
-            EditorConsole::Error(
-                errStr,
-                parsed->scriptPath,
-                parsed->line
-            );
+void ScriptSystem::RecordRuntimeError(
+    ScriptComponent& script,
+    const Entity entity,
+    const char* callback,
+    const std::string& error)
+{
+    ScriptError structured;
+    structured.scriptPath = script.ScriptPath;
+    structured.message = error;
+    structured.stackTrace = error;
+    structured.callback = callback != nullptr ? callback : "<unknown>";
+    structured.entity = entity;
+    structured.runtime = true;
+    if (auto parsed = ParseLuaError(error, script.ScriptPath, true)) structured.line = parsed->line;
+    script.HasError = true;
+    script.Enabled = false;
+    script.LastError = error;
+    script.LastErrorFunction = structured.callback;
+    script.LastErrorLine = structured.line;
+    m_Errors.push_back(structured);
+    CaptureDebugger(entity, script, callback, error);
+    EditorConsole::Error(error, script.ScriptPath, structured.line);
+}
 
-            m_Errors.push_back(*parsed);
-            script.LastErrorLine = parsed->line;
-        }
-        else
-        {
-            EditorConsole::Error(errStr);
-            script.LastErrorLine = -1;
-        }
-
-        script.HasError = true;
-        script.Enabled = false;
-        script.LastError = errStr;
-        script.LastErrorFunction = functionName != nullptr ? functionName : "<unknown>";
-        lua_pop(m_L, 1);
-        lua_remove(m_L, errFunc);
+bool ScriptSystem::CallFunction(
+    ScriptComponent& script,
+    const int fnRef,
+    const Entity entity,
+    const float dt,
+    const char* functionName)
+{
+    if (fnRef == LUA_REFNIL || fnRef == LUA_NOREF) return true;
+    const std::string callback = functionName != nullptr ? functionName : "<unknown>";
+    if (IsBreakpoint(script.ScriptPath, callback))
+    {
+        CaptureDebugger(entity, script, functionName, "Paused at breakpoint");
+        m_Debugger.paused = true;
+        return true;
+    }
+    lua_pushcfunction(m_L, LuaTraceback);
+    const int errFunc = lua_gettop(m_L);
+    lua_rawgeti(m_L, LUA_REGISTRYINDEX, fnRef);
+    PushEntity(m_L, entity);
+    lua_pushnumber(m_L, dt);
+    m_LifecycleTrace.push_back(callback + ":" + std::to_string(entity.id));
+    BeginBudget();
+    ++m_CallbackDepth;
+    const int result = lua_pcall(m_L, 2, 0, errFunc);
+    --m_CallbackDepth;
+    EndBudget();
+    if (result != LUA_OK)
+    {
+        const char* error = lua_tostring(m_L, -1);
+        const std::string message = error != nullptr ? error : "Lua runtime error";
+        lua_pop(m_L, 1); lua_remove(m_L, errFunc);
+        RecordRuntimeError(script, entity, functionName, message);
         return false;
     }
-
-    // Remove error handler
     lua_remove(m_L, errFunc);
     return true;
 }
 
-bool ScriptSystem::CallTriggerFunction(ScriptComponent& script, const int fnRef, const Entity entity, const Entity other, const char* functionName)
+bool ScriptSystem::CallTriggerFunction(
+    ScriptComponent& script,
+    const int fnRef,
+    const Entity entity,
+    const Entity other,
+    const char* functionName)
 {
-    if (fnRef == LUA_REFNIL)
-        return true;
-
+    if (fnRef == LUA_REFNIL || fnRef == LUA_NOREF) return true;
     lua_pushcfunction(m_L, LuaTraceback);
     const int errFunc = lua_gettop(m_L);
-
     lua_rawgeti(m_L, LUA_REGISTRYINDEX, fnRef);
     PushEntity(m_L, entity);
     PushEntity(m_L, other);
-
-    if (lua_pcall(m_L, 2, 0, errFunc) != LUA_OK)
+    const std::string callback = functionName != nullptr ? functionName : "<event>";
+    m_LifecycleTrace.push_back(callback + ":" + std::to_string(entity.id));
+    BeginBudget(); ++m_CallbackDepth;
+    const int result = lua_pcall(m_L, 2, 0, errFunc);
+    --m_CallbackDepth; EndBudget();
+    if (result != LUA_OK)
     {
-        const char* err = lua_tostring(m_L, -1);
-        const std::string errStr = err ? err : "[Lua] Runtime trigger error";
-
-        if (auto parsed = ParseLuaError(errStr, "<runtime>", true))
-        {
-            EditorConsole::Error(errStr, parsed->scriptPath, parsed->line);
-            m_Errors.push_back(*parsed);
-            script.LastErrorLine = parsed->line;
-        }
-        else
-        {
-            EditorConsole::Error(errStr);
-            script.LastErrorLine = -1;
-        }
-
-        script.HasError = true;
-        script.Enabled = false;
-        script.LastError = errStr;
-        script.LastErrorFunction = functionName != nullptr ? functionName : "<trigger>";
-        lua_pop(m_L, 1);
-        lua_remove(m_L, errFunc);
+        const char* error = lua_tostring(m_L, -1);
+        const std::string message = error != nullptr ? error : "Lua event error";
+        lua_pop(m_L, 1); lua_remove(m_L, errFunc);
+        RecordRuntimeError(script, entity, functionName, message);
         return false;
     }
-
     lua_remove(m_L, errFunc);
     return true;
 }
 
-void ScriptSystem::Update(Entity entity, ScriptComponent& script, float dt)
+void ScriptSystem::BeginFrame()
 {
+    m_FrameActive = true;
+}
+
+void ScriptSystem::EndFrame()
+{
+    m_FrameActive = false;
+    FlushDeferredMutations();
+}
+
+void ScriptSystem::Update(Entity entity, ScriptComponent& script, const float dt)
+{
+    script.Owner = entity;
+    if (m_Debugger.paused || !script.Enabled || script.HasError) return;
     if (script.LogicMode == ScriptLogicMode::Visual)
     {
-        if (!script.Enabled || script.HasError)
+        if (script.VisualGraphPath.empty()) return;
+        const auto tickResult = VisualScriptRuntime::Tick(script.VisualGraphPath, entity, dt, entityManager, components);
+        if (!tickResult.success)
         {
-            return;
+            script.HasError = true; script.Enabled = false; script.LastError = tickResult.message;
+            script.LastErrorFunction = tickResult.nodeGuid; EditorConsole::Error("[VisualScript] " + tickResult.message); return;
         }
-
-        if (script.VisualGraphPath.empty())
-        {
-            return;
-        }
-
-        auto executeVisualEvent = [&](const char* eventName, const float eventDt) {
-            const VisualScriptExecutionResult result = VisualScriptRuntime::ExecuteEvent(
-                script.VisualGraphPath,
-                eventName,
-                entity,
-                eventDt,
-                entityManager,
-                components);
-            if (!result.success)
+        auto execute = [&](const char* eventName, const float eventDt)
             {
-                script.HasError = true;
-                script.Enabled = false;
-                script.LastError = result.message;
-                script.LastErrorFunction = eventName != nullptr ? eventName : "VisualScript";
-                EditorConsole::Error("[VisualScript] " + result.message);
-                return false;
-            }
-            return true;
+                m_LifecycleTrace.push_back(std::string(eventName) + ":" + std::to_string(entity.id));
+                const auto result = VisualScriptRuntime::ExecuteEvent(script.VisualGraphPath, eventName, entity, eventDt, entityManager, components);
+                if (!result.success)
+                {
+                    script.HasError = true; script.Enabled = false; script.LastError = result.message;
+                    script.LastErrorFunction = eventName; EditorConsole::Error("[VisualScript] " + result.message); return false;
+                }
+                return true;
             };
-
+        if (!script.Created) { if (script.UseOnCreate && !execute("OnCreate", 0.0f)) return; script.Created = true; }
+        if (!script.EnableNotified) { if (script.UseOnEnable && !execute("OnEnable", 0.0f)) return; script.EnableNotified = true; }
         if (!script.Started)
         {
-            if (script.UseOnStart && !executeVisualEvent("OnStart", 0.0f))
-            {
-                return;
-            }
-            if (script.UseOnSceneLoaded && !executeVisualEvent("OnSceneLoaded", 0.0f))
-            {
-                return;
-            }
+            if (script.UseOnStart && !execute("OnStart", 0.0f)) return;
+            if (script.UseOnSceneLoaded && !execute("OnSceneLoaded", 0.0f)) return;
             script.Started = true;
         }
-
-        if (script.UseOnUpdate)
+        if (script.UseOnUpdate && !execute("OnUpdate", dt)) return;
+        if (components != nullptr && components->HasComponent<PhysicsComponent>(entity))
         {
-            executeVisualEvent("OnUpdate", dt);
+            auto& physics = components->GetComponent<PhysicsComponent>(entity);
+            auto emitTransitions = [&](const std::vector<EntityID>& current, const std::vector<EntityID>& previous,
+                const char* prefix)
+            {
+                for (const EntityID other : current)
+                {
+                    const bool existed = std::find(previous.begin(), previous.end(), other) != previous.end();
+                    if (!execute((std::string(prefix) + (existed ? "Stay" : "Enter")).c_str(), 0.0f)) return false;
+                }
+                for (const EntityID other : previous)
+                    if (std::find(current.begin(), current.end(), other) == current.end() &&
+                        !execute((std::string(prefix) + "Exit").c_str(), 0.0f)) return false;
+                return true;
+            };
+            if (script.UseOnCollision && !emitTransitions(physics.collisionEntities, physics.previousCollisionEntities, "OnCollision")) return;
+            if (script.UseOnTrigger && !emitTransitions(physics.triggerEntities, physics.previousTriggerEntities, "OnTrigger")) return;
+            physics.previousCollisionEntities = physics.collisionEntities;
+            physics.previousTriggerEntities = physics.triggerEntities;
         }
         return;
     }
 
-    if (!script.Enabled || script.HasError)
+    if (!script.Created)
     {
-        return;
+        if (script.UseOnCreate && !CallFunction(script, script.OnCreate, entity, 0.0f, "OnCreate")) return;
+        script.Created = true;
     }
-
+    if (!script.EnableNotified)
+    {
+        if (script.UseOnEnable && !CallFunction(script, script.OnEnable, entity, 0.0f, "OnEnable")) return;
+        script.EnableNotified = true;
+    }
     if (!script.Started)
     {
-        if (script.UseOnStart && !CallFunction(script, script.OnStart, entity, 0.0f, "OnStart"))
-        {
-            return;
-        }
+        if (script.UseOnStart && !CallFunction(script, script.OnStart, entity, 0.0f, "OnStart")) return;
         script.Started = true;
     }
-
-    if (script.UseOnUpdate && !CallFunction(script, script.OnUpdate, entity, dt, "OnUpdate"))
-    {
-        return;
-    }
-
-    if (components == nullptr || !components->HasComponent<PhysicsComponent>(entity))
-    {
-        return;
-    }
-
+    if (script.UseOnUpdate && !CallFunction(script, script.OnUpdate, entity, dt, "OnUpdate")) return;
+    if (components == nullptr || !components->HasComponent<PhysicsComponent>(entity)) return;
     auto& physics = components->GetComponent<PhysicsComponent>(entity);
-    if (!script.UseOnTrigger)
+    if (script.UseOnCollision)
     {
-        physics.previousTriggerEntities = physics.triggerEntities;
-        return;
-    }
-
-    for (const EntityID otherId : physics.triggerEntities)
-    {
-        const Entity other = entityManager != nullptr ? entityManager->GetEntity(otherId) : Entity{};
-        const bool wasOverlapping = std::find(
-            physics.previousTriggerEntities.begin(),
-            physics.previousTriggerEntities.end(),
-            otherId) != physics.previousTriggerEntities.end();
-
-        if (!wasOverlapping)
+        for (const EntityID otherId : physics.collisionEntities)
         {
-            if (!CallTriggerFunction(script, script.OnTriggerEnter, entity, other, "OnTriggerEnter"))
-            {
-                return;
-            }
+            const bool previous = std::find(
+                physics.previousCollisionEntities.begin(),
+                physics.previousCollisionEntities.end(),
+                otherId) != physics.previousCollisionEntities.end();
+            NotifyCollision(entity, script,
+                entityManager != nullptr ? entityManager->GetEntity(otherId) : Entity{},
+                previous ? "Stay" : "Enter");
+            if (script.HasError) return;
         }
-
-        if (!CallTriggerFunction(script, script.OnTriggerStay, entity, other, "OnTriggerStay"))
+        for (const EntityID otherId : physics.previousCollisionEntities)
         {
-            return;
-        }
-    }
-
-    for (const EntityID otherId : physics.previousTriggerEntities)
-    {
-        const bool stillOverlapping = std::find(
-            physics.triggerEntities.begin(),
-            physics.triggerEntities.end(),
-            otherId) != physics.triggerEntities.end();
-        if (!stillOverlapping)
-        {
-            if (!CallTriggerFunction(script, script.OnTriggerExit, entity, entityManager != nullptr ? entityManager->GetEntity(otherId) : Entity{}, "OnTriggerExit"))
+            const bool current = std::find(
+                physics.collisionEntities.begin(),
+                physics.collisionEntities.end(),
+                otherId) != physics.collisionEntities.end();
+            if (!current)
             {
-                return;
+                NotifyCollision(entity, script,
+                    entityManager != nullptr ? entityManager->GetEntity(otherId) : Entity{},
+                    "Exit");
+                if (script.HasError) return;
             }
         }
     }
+    physics.previousCollisionEntities = physics.collisionEntities;
 
+    if (script.UseOnTrigger)
+    {
+        for (const EntityID otherId : physics.triggerEntities)
+        {
+            const Entity other = entityManager != nullptr ? entityManager->GetEntity(otherId) : Entity{};
+            const bool previous = std::find(physics.previousTriggerEntities.begin(), physics.previousTriggerEntities.end(), otherId) != physics.previousTriggerEntities.end();
+            if (!previous && !CallTriggerFunction(script, script.OnTriggerEnter, entity, other, "OnTriggerEnter")) return;
+            if (!CallTriggerFunction(script, script.OnTriggerStay, entity, other, "OnTriggerStay")) return;
+        }
+        for (const EntityID otherId : physics.previousTriggerEntities)
+        {
+            const bool current = std::find(physics.triggerEntities.begin(), physics.triggerEntities.end(), otherId) != physics.triggerEntities.end();
+            if (!current && !CallTriggerFunction(script, script.OnTriggerExit, entity,
+                entityManager != nullptr ? entityManager->GetEntity(otherId) : Entity{}, "OnTriggerExit")) return;
+        }
+    }
     physics.previousTriggerEntities = physics.triggerEntities;
 }
 
-void ScriptSystem::AutoReloadModifiedScripts(const EntityManager& entities, ComponentManager& components)
+void ScriptSystem::FixedUpdate(Entity entity, ScriptComponent& script, const float fixedDt)
+{
+    if (m_Debugger.paused || !script.Enabled || script.HasError || !script.UseOnFixedUpdate) return;
+    if (script.LogicMode == ScriptLogicMode::Visual)
+    {
+        if (!script.VisualGraphPath.empty())
+            VisualScriptRuntime::ExecuteEvent(script.VisualGraphPath, "OnFixedUpdate", entity, fixedDt, entityManager, components);
+        return;
+    }
+    CallFunction(script, script.OnFixedUpdate, entity, fixedDt, "OnFixedUpdate");
+}
+
+void ScriptSystem::SetScriptEnabled(Entity entity, ScriptComponent& script, const bool enabled)
+{
+    if (script.Enabled == enabled) return;
+    if (!enabled && script.EnableNotified && script.UseOnDisable)
+        CallFunction(script, script.OnDisable, entity, 0.0f, "OnDisable");
+    script.Enabled = enabled;
+    script.EnableNotified = false;
+    if (enabled && !script.HasError)
+    {
+        if (script.UseOnEnable) CallFunction(script, script.OnEnable, entity, 0.0f, "OnEnable");
+        script.EnableNotified = true;
+    }
+}
+
+void ScriptSystem::NotifyDestroy(Entity entity, ScriptComponent& script)
+{
+    if (m_L == nullptr) return;
+    if (script.LogicMode == ScriptLogicMode::Visual && !script.VisualGraphPath.empty())
+    {
+        VisualScriptRuntime::ExecuteEvent(script.VisualGraphPath, "OnDestroy", entity, 0.0f, entityManager, components);
+        VisualScriptRuntime::DestroyInstance(script.VisualGraphPath, entity);
+    }
+    if (script.LogicMode == ScriptLogicMode::Lua)
+    {
+        if (script.EnableNotified && script.UseOnDisable) CallFunction(script, script.OnDisable, entity, 0.0f, "OnDisable");
+        if (script.Created && script.UseOnDestroy) CallFunction(script, script.OnDestroy, entity, 0.0f, "OnDestroy");
+        ReleaseScriptRefs(script);
+    }
+    script.Enabled = false; script.Created = false; script.EnableNotified = false; script.Started = false;
+}
+
+void ScriptSystem::NotifyCollision(Entity entity, ScriptComponent& script, Entity other, const char* phase)
+{
+    if (!script.Enabled || script.HasError || !script.UseOnCollision || phase == nullptr) return;
+    if (script.LogicMode == ScriptLogicMode::Visual)
+    {
+        const auto result = VisualScriptRuntime::ExecuteEvent(script.VisualGraphPath, std::string("OnCollision") + phase, entity, 0.0f, entityManager, components);
+        if (!result.success) { script.HasError = true; script.LastError = result.message; }
+        return;
+    }
+    int ref = script.OnCollisionStay;
+    if (std::string_view(phase) == "Enter") ref = script.OnCollisionEnter;
+    else if (std::string_view(phase) == "Exit") ref = script.OnCollisionExit;
+    const std::string callback = std::string("OnCollision") + phase;
+    CallTriggerFunction(script, ref, entity, other, callback.c_str());
+}
+
+void ScriptSystem::NotifyInput(Entity entity, ScriptComponent& script, const std::string& action)
+{
+    if (!script.Enabled || script.HasError || !script.UseOnInput) return;
+    if (script.LogicMode == ScriptLogicMode::Visual)
+    {
+        const auto result = VisualScriptRuntime::ExecuteEvent(script.VisualGraphPath, "OnInputPressed", entity, 0.0f, entityManager, components);
+        if (!result.success) { script.HasError = true; script.LastError = result.message; }
+        return;
+    }
+    if (script.OnInput == LUA_REFNIL) return;
+    lua_pushcfunction(m_L, LuaTraceback); const int errFunc = lua_gettop(m_L);
+    lua_rawgeti(m_L, LUA_REGISTRYINDEX, script.OnInput); PushEntity(m_L, entity); lua_pushstring(m_L, action.c_str());
+    m_LifecycleTrace.push_back("OnInput:" + std::to_string(entity.id)); BeginBudget(); ++m_CallbackDepth;
+    const int result = lua_pcall(m_L, 2, 0, errFunc); --m_CallbackDepth; EndBudget();
+    if (result != LUA_OK)
+    {
+        const char* error = lua_tostring(m_L, -1); const std::string message = error != nullptr ? error : "Lua input error";
+        lua_pop(m_L, 1); lua_remove(m_L, errFunc); RecordRuntimeError(script, entity, "OnInput", message); return;
+    }
+    lua_remove(m_L, errFunc);
+}
+
+void ScriptSystem::NotifyEvent(Entity entity, ScriptComponent& script, const std::string& name, const std::string& payload)
+{
+    if (!script.Enabled || script.HasError || !script.UseOnEvent || script.OnEvent == LUA_REFNIL) return;
+    lua_pushcfunction(m_L, LuaTraceback); const int errFunc = lua_gettop(m_L);
+    lua_rawgeti(m_L, LUA_REGISTRYINDEX, script.OnEvent); PushEntity(m_L, entity);
+    lua_pushstring(m_L, name.c_str()); lua_pushstring(m_L, payload.c_str());
+    m_LifecycleTrace.push_back("OnEvent:" + std::to_string(entity.id)); BeginBudget(); ++m_CallbackDepth;
+    const int result = lua_pcall(m_L, 3, 0, errFunc); --m_CallbackDepth; EndBudget();
+    if (result != LUA_OK)
+    {
+        const char* error = lua_tostring(m_L, -1); const std::string message = error != nullptr ? error : "Lua event error";
+        lua_pop(m_L, 1); lua_remove(m_L, errFunc); RecordRuntimeError(script, entity, "OnEvent", message); return;
+    }
+    lua_remove(m_L, errFunc);
+}
+
+void ScriptSystem::RequestDestroy(const Entity entity)
+{
+    if (!entity || entityManager == nullptr || !entityManager->IsAlive(entity)) return;
+    if (std::find(m_DeferredDestroy.begin(), m_DeferredDestroy.end(), entity) == m_DeferredDestroy.end())
+        m_DeferredDestroy.push_back(entity);
+    if (!m_FrameActive && m_CallbackDepth == 0) FlushDeferredMutations();
+}
+
+void ScriptSystem::FlushDeferredMutations()
+{
+    if (m_CallbackDepth != 0 || entityManager == nullptr || components == nullptr) return;
+    std::vector<Entity> pending; pending.swap(m_DeferredDestroy);
+    for (const Entity entity : pending)
+    {
+        if (!entityManager->IsAlive(entity)) continue;
+        if (components->HasComponent<ScriptComponent>(entity))
+        {
+            auto& script = components->GetComponent<ScriptComponent>(entity);
+            NotifyDestroy(entity, script);
+        }
+        components->EntityDestroyed(entity);
+        entityManager->DestroyEntity(entity);
+    }
+}
+
+void ScriptSystem::AutoReloadModifiedScripts(const EntityManager& entities, ComponentManager& componentManager)
 {
     if (!ProjectContext::HasActiveProjectRoot())
     {
@@ -1327,12 +1678,12 @@ void ScriptSystem::AutoReloadModifiedScripts(const EntityManager& entities, Comp
     for (EntityID id = 0; id < entities.GetMaxEntities(); ++id)
     {
         const Entity entity = entities.GetEntity(id);
-        if (!entities.IsAlive(entity) || !components.HasComponent<ScriptComponent>(entity))
+        if (!entities.IsAlive(entity) || !componentManager.HasComponent<ScriptComponent>(entity))
         {
             continue;
         }
 
-        auto& script = components.GetComponent<ScriptComponent>(entity);
+        auto& script = componentManager.GetComponent<ScriptComponent>(entity);
         if (script.LogicMode == ScriptLogicMode::Visual)
         {
             continue;
@@ -1680,16 +2031,7 @@ static int Lua_EntityDestroy(lua_State* L)
         return 0;
     }
 
-    auto& scriptSystem = ScriptSystem::Get();
-    if (auto* components = scriptSystem.GetComponents())
-    {
-        DestroyKnownComponents(*components, entity);
-    }
-    if (auto* entities = scriptSystem.GetEntities())
-    {
-        entities->DestroyEntity(entity);
-    }
-
+    ScriptSystem::Get().RequestDestroy(entity);
     return 0;
 }
 
@@ -2146,6 +2488,7 @@ static AudioBus ParseAudioBus(const std::string& name)
     if (name == "Music") return AudioBus::Music;
     if (name == "UI") return AudioBus::UI;
     if (name == "Ambience") return AudioBus::Ambience;
+    if (name == "Voice") return AudioBus::Voice;
     return AudioBus::SFX;
 }
 
@@ -2161,6 +2504,28 @@ static int Lua_AudioSetBusVolume(lua_State* L)
     const float volume = static_cast<float>(luaL_optnumber(L, 2, 1.0));
     scriptSystem.GetAudioSystem()->SetBusVolume(ParseAudioBus(busName != nullptr ? busName : "SFX"), volume);
     return 0;
+}
+
+static int Lua_AnimationPlay(lua_State* L)
+{
+    bool valid=false;const Entity entity=GetEntityArg(L,1,&valid);const char* state=luaL_optstring(L,2,"");
+    const float crossFade=static_cast<float>(luaL_optnumber(L,3,0.15));AnimationComponent* animation=valid?GetAnimation(entity):nullptr;
+    const bool played=animation!=nullptr&&state!=nullptr&&AnimationSystem::Play(*animation,state,crossFade);
+    lua_pushboolean(L,played?1:0);return 1;
+}
+
+static int Lua_AnimationSetParameter(lua_State* L)
+{
+    bool valid=false;const Entity entity=GetEntityArg(L,1,&valid);const char* name=luaL_optstring(L,2,"");
+    AnimationComponent* animation=valid?GetAnimation(entity):nullptr;
+    if(animation!=nullptr&&name!=nullptr)AnimationSystem::SetParameter(*animation,name,static_cast<float>(luaL_optnumber(L,3,0.0)));
+    return 0;
+}
+
+static int Lua_AnimationSetRootMotion(lua_State* L)
+{
+    bool valid=false;const Entity entity=GetEntityArg(L,1,&valid);AnimationComponent* animation=valid?GetAnimation(entity):nullptr;
+    if(animation!=nullptr)animation->applyRootMotion=lua_toboolean(L,2)!=0;return 0;
 }
 
 static int Lua_SceneLoadByBuildIndex(lua_State* L)
@@ -2333,6 +2698,20 @@ static int Lua_DialogueGetEntryText(lua_State* L)
     return 1;
 }
 
+
+static int Lua_GraphPublish(lua_State* L)
+{
+    const char* name = luaL_checkstring(L, 1);
+    const char* payload = luaL_optstring(L, 2, "");
+    EventBus::Publish({ "VisualGraphEvent", 0, 0, name != nullptr ? name : "", payload != nullptr ? payload : "" });
+    return 0;
+}
+
+static int Lua_EngineApiVersion(lua_State* L)
+{
+    lua_pushinteger(L, ScriptApiRegistry::CurrentVersion);
+    return 1;
+}
 
 void ScriptSystem::SetInputSystem(InputSystem* input)
 {

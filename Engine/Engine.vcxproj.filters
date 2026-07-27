@@ -1,4 +1,4 @@
-﻿<?xml version="1.0" encoding="utf-8"?>
+<?xml version="1.0" encoding="utf-8"?>
 <Project ToolsVersion="4.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
   <ItemGroup>
     <Filter Include="Source Files">
@@ -183,6 +183,7 @@
     <ClInclude Include="Scripting\ScriptSystem.h">
       <Filter>Scripting</Filter>
     </ClInclude>
+    <ClInclude Include="Scripting\ScriptApiRegistry.h"><Filter>Scripting</Filter></ClInclude>
     <ClInclude Include="Scripting\LuaEntity.h">
       <Filter>Scripting</Filter>
     </ClInclude>
@@ -273,6 +274,13 @@
     <ClInclude Include="Systems\RenderSystem.h">
       <Filter>Core\Header Files</Filter>
     </ClInclude>
+    <ClInclude Include="Lighting\RuntimeLighting.h"><Filter>Header Files</Filter></ClInclude>
+    <ClInclude Include="Components\HierarchyComponent.h"><Filter>Header Files</Filter></ClInclude>
+    <ClInclude Include="Navigation\NavMesh.h"><Filter>Header Files</Filter></ClInclude>
+    <ClInclude Include="Scalability\Scalability.h"><Filter>Header Files</Filter></ClInclude>
+    <ClInclude Include="Systems\HierarchySystem.h"><Filter>Header Files</Filter></ClInclude>
+    <ClInclude Include="UI\RuntimeUILayout.h"><Filter>Header Files</Filter></ClInclude>
+    <ClInclude Include="Rendering\PostProcessPipeline.h"><Filter>Header Files</Filter></ClInclude>
     <ClInclude Include="Lighting\LightmapBaker.h">
       <Filter>Lighting</Filter>
     </ClInclude>
@@ -282,6 +290,15 @@
     <ClInclude Include="Version.h">
       <Filter>Core\Header Files</Filter>
     </ClInclude>
+    <ClInclude Include="Assets\CookedAssetFormat.h"><Filter>Core\Header Files</Filter></ClInclude>
+    <ClInclude Include="Assets\CookedAssetManifest.h"><Filter>Core\Header Files</Filter></ClInclude>
+    <ClInclude Include="Core\EngineResult.h"><Filter>Core\Header Files</Filter></ClInclude>
+    <ClInclude Include="ECS\BuiltinComponentMetadata.h"><Filter>ECS</Filter></ClInclude>
+    <ClInclude Include="ECS\ComponentMetadata.h"><Filter>ECS</Filter></ClInclude>
+    <ClInclude Include="Serialization\AtomicJsonFile.h"><Filter>Core\Header Files</Filter></ClInclude>
+    <ClInclude Include="Serialization\AnimationSerialization.h"><Filter>Core\Header Files</Filter></ClInclude>
+    <ClInclude Include="Serialization\ComponentSchema.h"><Filter>Core\Header Files</Filter></ClInclude>
+    <ClInclude Include="Serialization\RegisteredComponentSerializers.h"><Filter>Core\Header Files</Filter></ClInclude>
   </ItemGroup>
   <ItemGroup>
     <ClCompile Include="Engine.cpp">
@@ -368,6 +385,7 @@
     <ClCompile Include="Scripting\ScriptSystem.cpp">
       <Filter>Scripting</Filter>
     </ClCompile>
+    <ClCompile Include="Scripting\ScriptApiRegistry.cpp"><Filter>Scripting</Filter></ClCompile>
     <ClCompile Include="Scripting\VisualScriptRuntime.cpp">
       <Filter>Scripting</Filter>
     </ClCompile>
@@ -392,6 +410,9 @@
     <ClCompile Include="Systems\RenderSystem.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
+    <ClCompile Include="Lighting\RuntimeLighting.cpp"><Filter>Source Files</Filter></ClCompile>
+    <ClCompile Include="Scalability\Scalability.cpp"><Filter>Source Files</Filter></ClCompile>
+    <ClCompile Include="Rendering\PostProcessPipeline.cpp"><Filter>Source Files</Filter></ClCompile>
     <ClCompile Include="Lighting\LightmapBaker.cpp">
       <Filter>Lighting</Filter>
     </ClCompile>
@@ -403,5 +424,28 @@
     <None Include="Templates\LuaScriptTemplate.lua">
       <Filter>Templates</Filter>
     </None>
+  </ItemGroup>
+  <ItemGroup>
+    <ClInclude Include="Rendering\RenderFoundation.h"><Filter>Rendering</Filter></ClInclude>
+    <ClInclude Include="Scripting\VisualGraphLanguage.h"><Filter>Scripting</Filter></ClInclude>
+    <ClCompile Include="Rendering\RenderFoundation.cpp"><Filter>Rendering</Filter></ClCompile>
+    <ClCompile Include="Scripting\VisualGraphLanguage.cpp"><Filter>Scripting</Filter></ClCompile>
+    <None Include="Shaders\scene.vert"><Filter>Rendering</Filter></None>
+    <None Include="Shaders\scene.frag"><Filter>Rendering</Filter></None>
+    <None Include="Shaders\debug.vert"><Filter>Rendering</Filter></None>
+    <None Include="Shaders\debug.frag"><Filter>Rendering</Filter></None>
+    <None Include="Shaders\particle.vert"><Filter>Rendering</Filter></None>
+    <None Include="Shaders\particle.frag"><Filter>Rendering</Filter></None>
+    <None Include="Shaders\post.vert"><Filter>Rendering</Filter></None>
+    <None Include="Shaders\post.frag"><Filter>Rendering</Filter></None>
+    <None Include="QualityPresets\potato.qualitypreset"><Filter>Rendering</Filter></None>
+    <None Include="QualityPresets\low.qualitypreset"><Filter>Rendering</Filter></None>
+    <None Include="QualityPresets\balanced.qualitypreset"><Filter>Rendering</Filter></None>
+    <None Include="QualityPresets\high.qualitypreset"><Filter>Rendering</Filter></None>
+    <None Include="QualityPresets\ultra.qualitypreset"><Filter>Rendering</Filter></None>
+  </ItemGroup>
+  <ItemGroup>
+    <ClInclude Include="Rendering\RenderProfileAsset.h"><Filter>Rendering</Filter></ClInclude>
+    <ClCompile Include="Rendering\RenderProfileAsset.cpp"><Filter>Rendering</Filter></ClCompile>
   </ItemGroup>
 </Project>

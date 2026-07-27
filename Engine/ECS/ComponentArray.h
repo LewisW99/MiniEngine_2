@@ -81,6 +81,20 @@ public:
     const std::vector<T>& GetRawActive() const { return m_Components; }
     size_t GetActiveCount() const { return m_Size; }
 
+    template<typename Fn>
+    void ForEach(Fn&& fn)
+    {
+        for (size_t index = 0; index < m_Size; ++index)
+            fn(m_IndexToEntity.at(index), m_Components[index]);
+    }
+
+    template<typename Fn>
+    void ForEach(Fn&& fn) const
+    {
+        for (size_t index = 0; index < m_Size; ++index)
+            fn(m_IndexToEntity.at(index), m_Components[index]);
+    }
+
 
 
 private:

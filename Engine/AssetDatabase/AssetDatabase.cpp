@@ -7,6 +7,7 @@
 #include <cctype>
 #include <cstdint>
 #include <fstream>
+#include <functional>
 #include <iomanip>
 #include <iostream>
 #include <limits>
@@ -15,13 +16,15 @@
 #include <random>
 #include <sstream>
 #include <unordered_map>
+#include <unordered_set>
 #include <glm/glm.hpp>
+#include "../Rendering/PostProcessPipeline.h"
 
 using json = nlohmann::json;
 
 namespace
 {
-    constexpr int kAssetMetadataVersion = 1;
+    constexpr int kAssetMetadataVersion = 2;
     constexpr int kImporterVersion = 1;
     constexpr int kImportCacheVersion = 1;
 
@@ -36,6 +39,7 @@ namespace
         case AssetType::Prefab:  return "Prefab";
         case AssetType::Scene:   return "Scene";
         case AssetType::Material: return "Material";
+        case AssetType::Lut: return "LUT";
         default:                 return "Unknown";
         }
     }
@@ -94,6 +98,20 @@ namespace
             }
         }
 
+        std::ostringstream out;
+        out << std::hex << std::setfill('0') << std::setw(16) << hash;
+        return out.str();
+    }
+
+    std::string HashText(const std::string& text)
+    {
+        std::uint64_t hash = 14695981039346656037ull;
+        for (const char character : text)
+        {
+            const auto byte = static_cast<unsigned char>(character);
+            hash ^= byte;
+            hash *= 1099511628211ull;
+        }
         std::ostringstream out;
         out << std::hex << std::setfill('0') << std::setw(16) << hash;
         return out.str();
@@ -473,6 +491,24 @@ namespace
         return WritePpmImage(imagePath, size, size, pixels);
     }
 
+    bool GenerateLutThumbnail(const std::filesystem::path& sourcePath, const std::filesystem::path& imagePath)
+    {
+        auto loaded = PostProcessPipeline::LoadCubeLut(sourcePath);
+        if (!loaded) return false;
+        constexpr int size = 96;
+        std::vector<std::uint8_t> pixels(static_cast<std::size_t>(size * size * 3));
+        for (int y = 0; y < size; ++y) for (int x = 0; x < size; ++x)
+        {
+            const glm::vec3 input(static_cast<float>(x) / (size - 1), 1.0f - static_cast<float>(y) / (size - 1), 0.5f);
+            const glm::vec3 color = glm::clamp(loaded.Value().Sample(input), glm::vec3(0.0f), glm::vec3(1.0f));
+            const std::size_t index = static_cast<std::size_t>((y * size + x) * 3);
+            pixels[index] = static_cast<std::uint8_t>(color.r * 255.0f + 0.5f);
+            pixels[index + 1] = static_cast<std::uint8_t>(color.g * 255.0f + 0.5f);
+            pixels[index + 2] = static_cast<std::uint8_t>(color.b * 255.0f + 0.5f);
+        }
+        return WritePpmImage(imagePath, size, size, pixels);
+    }
+
     bool WriteThumbnailCacheArtifact(
         const std::filesystem::path& projectRoot,
         const std::filesystem::path& absolutePath,
@@ -522,6 +558,11 @@ namespace
         {
             strategy = "model-wire-thumbnail";
             imageWritten = GenerateModelThumbnail(absolutePath, thumbnailImagePath);
+        }
+        else if (asset.type == AssetType::Lut)
+        {
+            strategy = "lut-gradient-thumbnail";
+            imageWritten = GenerateLutThumbnail(absolutePath, thumbnailImagePath);
         }
         else
         {
@@ -598,6 +639,30 @@ namespace
             needsWrite = true;
             return fallback;
         }
+    }
+    std::vector<std::string> ReadStringArray(const json& metadata, const char* key,
+        const std::string& assetPath, std::vector<std::string>& warnings, bool& needsWrite)
+    {
+        std::vector<std::string> values;
+        const auto it = metadata.find(key);
+        if (it == metadata.end() || !it->is_array())
+        {
+            needsWrite = true;
+            return values;
+        }
+        for (const auto& value : *it)
+        {
+            if (!value.is_string())
+            {
+                warnings.push_back("[AssetDB] Non-string entry in metadata field '" + std::string(key) + "' for " + assetPath);
+                needsWrite = true;
+                continue;
+            }
+            values.push_back(value.get<std::string>());
+        }
+        std::sort(values.begin(), values.end());
+        values.erase(std::unique(values.begin(), values.end()), values.end());
+        return values;
     }
 }
 
@@ -697,6 +762,92 @@ void AssetDatabase::Scan(const std::string& directory)
 
             return lhs.name < rhs.name;
         });
+
+    ValidateDependencyGraph();
+}
+
+const AssetInfo* AssetDatabase::FindByGuid(const std::string& guid) const
+{
+    const auto it = std::find_if(assets.begin(), assets.end(), [&](const AssetInfo& asset) {
+        return asset.guid == guid;
+        });
+    return it == assets.end() ? nullptr : &*it;
+}
+
+std::vector<const AssetInfo*> AssetDatabase::GetDependants(const std::string& guid) const
+{
+    std::vector<const AssetInfo*> dependants;
+    for (const AssetInfo& asset : assets)
+    {
+        if (std::find(asset.dependencies.begin(), asset.dependencies.end(), guid) != asset.dependencies.end())
+        {
+            dependants.push_back(&asset);
+        }
+    }
+    std::sort(dependants.begin(), dependants.end(), [](const AssetInfo* lhs, const AssetInfo* rhs) {
+        return lhs->guid < rhs->guid;
+        });
+    return dependants;
+}
+
+void AssetDatabase::ValidateDependencyGraph()
+{
+    std::unordered_map<std::string, const AssetInfo*> byGuid;
+    for (const AssetInfo& asset : assets)
+    {
+        if (!asset.guid.empty())
+        {
+            byGuid.emplace(asset.guid, &asset);
+        }
+    }
+
+    for (const AssetInfo& asset : assets)
+    {
+        for (const std::string& dependency : asset.dependencies)
+        {
+            if (!byGuid.contains(dependency))
+            {
+                warnings.push_back("[AssetDB] Missing dependency " + dependency + " required by " + asset.path);
+            }
+        }
+    }
+
+    std::unordered_map<std::string, unsigned char> state;
+    std::unordered_set<std::string> reportedCycles;
+    std::function<void(const AssetInfo&)> visit = [&](const AssetInfo& asset) {
+        unsigned char& current = state[asset.guid];
+        if (current == 2)
+        {
+            return;
+        }
+        if (current == 1)
+        {
+            if (reportedCycles.insert(asset.guid).second)
+            {
+                warnings.push_back("[AssetDB] Cyclic dependency includes " + asset.guid + " (" + asset.path + ")");
+            }
+            return;
+        }
+
+        current = 1;
+        for (const std::string& dependency : asset.dependencies)
+        {
+            const auto it = byGuid.find(dependency);
+            if (it != byGuid.end())
+            {
+                visit(*it->second);
+            }
+        }
+        current = 2;
+    };
+
+    for (const AssetInfo& asset : assets)
+    {
+        if (!asset.guid.empty())
+        {
+            visit(asset);
+        }
+    }
 }
 
 void AssetDatabase::ClearPreviews()
@@ -721,6 +872,7 @@ AssetType AssetDatabase::DetectType(const std::filesystem::path& ext)
     if (e == ".prefab") return AssetType::Prefab;
     if (e == ".scene" || e == ".json") return AssetType::Scene;
     if (e == ".material" || e == ".mat") return AssetType::Material;
+    if (e == ".cube") return AssetType::Lut;
 
     return AssetType::Unknown;
 }
@@ -791,9 +943,43 @@ bool AssetDatabase::EnsureMetadata(AssetInfo& asset, const std::filesystem::path
 
     asset.guid = guid;
     asset.sourceHash = sourceHash;
+    if (!metadata.contains("importSettings") || !metadata["importSettings"].is_object())
+    {
+        metadata["importSettings"] = json::object();
+        needsWrite = true;
+    }
+    if (!metadata.contains("dependencies") || !metadata["dependencies"].is_array())
+    {
+        metadata["dependencies"] = json::array();
+        needsWrite = true;
+    }
+    if (!metadata.contains("outputs") || !metadata["outputs"].is_array())
+    {
+        metadata["outputs"] = json::array();
+        needsWrite = true;
+    }
+    asset.settingsHash = HashText(metadata["importSettings"].dump());
+    asset.dependencies = ReadStringArray(metadata, "dependencies", asset.path, warnings, needsWrite);
+    asset.outputs = ReadStringArray(metadata, "outputs", asset.path, warnings, needsWrite);
     asset.importCachePath = ".mini/cache/imports/" + guid + "/" + absolutePath.filename().generic_string();
-    WriteImportCacheArtifact(projectRoot, absolutePath, asset, sourceHash, importWarnings);
-    WriteThumbnailCacheArtifact(projectRoot, absolutePath, asset, sourceHash, asset.thumbnailCachePath, asset.thumbnailStatus, importWarnings);
+    asset.thumbnailCachePath = metadata.value("thumbnailCachePath", std::string{});
+    asset.thumbnailStatus = metadata.value("thumbnailStatus", std::string{});
+    const bool requiresImport =
+        metadata.value("sourceHash", std::string{}) != sourceHash ||
+        metadata.value("settingsHash", std::string{}) != asset.settingsHash ||
+        metadata.value("importerVersion", 0) != kImporterVersion ||
+        !std::filesystem::exists(projectRoot / asset.importCachePath, ec);
+    if (requiresImport)
+    {
+        WriteImportCacheArtifact(projectRoot, absolutePath, asset, sourceHash, importWarnings);
+        WriteThumbnailCacheArtifact(projectRoot, absolutePath, asset, sourceHash, asset.thumbnailCachePath, asset.thumbnailStatus, importWarnings);
+    }
+    if (asset.outputs.empty())
+    {
+        asset.outputs.push_back(asset.importCachePath);
+        if (!asset.thumbnailCachePath.empty()) asset.outputs.push_back(asset.thumbnailCachePath);
+        needsWrite = true;
+    }
     asset.importWarnings = importWarnings;
 
     if (ReadMetadataValue<int>(metadata, "version", 0, asset.path, warnings, needsWrite) != kAssetMetadataVersion ||
@@ -802,6 +988,7 @@ bool AssetDatabase::EnsureMetadata(AssetInfo& asset, const std::filesystem::path
         ReadMetadataValue<std::string>(metadata, "sourcePath", {}, asset.path, warnings, needsWrite) != asset.path ||
         ReadMetadataValue<std::string>(metadata, "importedPath", {}, asset.path, warnings, needsWrite) != asset.path ||
         ReadMetadataValue<std::string>(metadata, "sourceHash", {}, asset.path, warnings, needsWrite) != sourceHash ||
+        ReadMetadataValue<std::string>(metadata, "settingsHash", {}, asset.path, warnings, needsWrite) != asset.settingsHash ||
         ReadMetadataValue<std::string>(metadata, "importCachePath", {}, asset.path, warnings, needsWrite) != asset.importCachePath ||
         ReadMetadataValue<std::string>(metadata, "thumbnailCachePath", {}, asset.path, warnings, needsWrite) != asset.thumbnailCachePath ||
         ReadMetadataValue<std::string>(metadata, "thumbnailStatus", {}, asset.path, warnings, needsWrite) != asset.thumbnailStatus ||
@@ -826,6 +1013,8 @@ bool AssetDatabase::EnsureMetadata(AssetInfo& asset, const std::filesystem::path
         metadata["cacheVersion"] = kImportCacheVersion;
         metadata["lastWriteTime"] = lastWriteTime;
         metadata["importerVersion"] = kImporterVersion;
+        metadata["settingsHash"] = asset.settingsHash;
+        metadata["outputs"] = asset.outputs;
         metadata["lastImportWarnings"] = importWarnings;
         if (!metadata.contains("importSettings") || !metadata["importSettings"].is_object())
         {

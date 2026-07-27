@@ -29,6 +29,9 @@
     <MiniEngineAssimpLib Condition="'$(MiniEngineAssimpLib)' == ''">assimp-vc143-mt.lib</MiniEngineAssimpLib>
     <VcpkgEnabled>false</VcpkgEnabled>
     <VcpkgEnableManifest>false</VcpkgEnableManifest>
+    <MiniEngineWarningsAsErrors Condition="'$(MiniEngineWarningsAsErrors)' == ''">true</MiniEngineWarningsAsErrors>
+    <MiniEngineEnableStaticAnalysis Condition="'$(MiniEngineEnableStaticAnalysis)' == ''">false</MiniEngineEnableStaticAnalysis>
+    <MiniEngineEnableAddressSanitizer Condition="'$(MiniEngineEnableAddressSanitizer)' == ''">false</MiniEngineEnableAddressSanitizer>
     <UseMultiToolTask>false</UseMultiToolTask>
     <MultiProcCL>false</MultiProcCL>
     <EnableClServerMode>false</EnableClServerMode>
@@ -41,7 +44,10 @@
     <ClCompile>
       <AdditionalIncludeDirectories>$(MiniEngineRoot)Engine\ThirdParty\lua\include;$(MiniEngineImGuiRoot);$(MiniEngineImGuiRoot)\backends;$(MiniEngineVcpkgInstalled)\include;$(MiniEngineVcpkgInstalled)\include\SDL2;$(MiniEngineSdl2Root)\include;$(MiniEngineSdl2Root)\include\SDL2;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
       <DebugInformationFormat Condition="'$(Configuration)' == 'Debug'">OldStyle</DebugInformationFormat>
-      <AdditionalOptions>/FS %(AdditionalOptions)</AdditionalOptions>
+      <AdditionalOptions>/permissive- /FS /bigobj %(AdditionalOptions)</AdditionalOptions>
+      <TreatWarningAsError>$(MiniEngineWarningsAsErrors)</TreatWarningAsError>
+      <EnableMicrosoftCodeAnalysis>$(MiniEngineEnableStaticAnalysis)</EnableMicrosoftCodeAnalysis>
+      <AdditionalOptions Condition="'$(MiniEngineEnableAddressSanitizer)' == 'true'">/fsanitize=address %(AdditionalOptions)</AdditionalOptions>
       <MultiProcessorCompilation>false</MultiProcessorCompilation>
       <ForceSynchronousPDBWrites>true</ForceSynchronousPDBWrites>
       <EnableClServerMode>false</EnableClServerMode>
@@ -55,7 +61,7 @@
       <ExternalWarningLevel>TurnOffAllWarnings</ExternalWarningLevel>
     </ClCompile>
     <Link>
-      <AdditionalDependencies>lua.lib;$(MiniEngineSdl2Lib);opengl32.lib;$(MiniEngineGlewLib);$(MiniEngineAssimpLib);$(MiniEngineZlibLib);%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalDependencies Condition="'$(MiniEngineRuntimeOnly)' != 'true'">lua.lib;$(MiniEngineSdl2Lib);opengl32.lib;$(MiniEngineGlewLib);$(MiniEngineAssimpLib);$(MiniEngineZlibLib);%(AdditionalDependencies)</AdditionalDependencies>
       <AdditionalLibraryDirectories>$(OutDir);$(MiniEngineVcpkgLibraryDir);%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
       <ProgramDatabaseFile>$(TargetDir)$(TargetName).pdb</ProgramDatabaseFile>
     </Link>
@@ -64,7 +70,7 @@
     </Lib>
   </ItemDefinitionGroup>
 
-  <Target Name="MiniEngineCopyRuntimeDependencies" AfterTargets="Build" Condition="'$(ConfigurationType)' == 'Application' and '$(MiniEngineVcpkgRuntimeBin)' != '' and Exists('$(MiniEngineVcpkgRuntimeBin)')">
+  <Target Name="MiniEngineCopyRuntimeDependencies" AfterTargets="Build" Condition="'$(ConfigurationType)' == 'Application' and '$(MiniEngineRuntimeOnly)' != 'true' and '$(MiniEngineVcpkgRuntimeBin)' != '' and Exists('$(MiniEngineVcpkgRuntimeBin)')">
     <ItemGroup>
       <MiniEngineRuntimeDependency Include="$(MiniEngineVcpkgRuntimeBin)\*.dll" />
     <MiniEngineStaleRuntimeDependency Include="$(TargetDir)SDL2d.dll" Condition="'$(Configuration)' == 'Release'" />

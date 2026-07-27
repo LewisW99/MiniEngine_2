@@ -11,7 +11,10 @@ EntityManager::EntityManager(uint32_t maxEntities)
 }
 
 Entity EntityManager::CreateEntity() {
-    assert(m_LivingCount < m_MaxEntities && "Too many entities!");
+    if (m_AvailableIDs.empty())
+    {
+        GrowCapacity(m_MaxEntities == 0 ? 1 : m_MaxEntities * 2);
+    }
     EntityID id = m_AvailableIDs.front();
     m_AvailableIDs.pop();
     m_Alive[id] = true;
@@ -67,6 +70,19 @@ void EntityManager::Clear()
 
     // Reset count
     m_LivingCount = 0;
+}
+
+void EntityManager::GrowCapacity(const uint32_t minimumCapacity)
+{
+    const uint32_t previousCapacity = m_MaxEntities;
+    const uint32_t newCapacity = std::max(minimumCapacity, previousCapacity + 1);
+    m_Alive.resize(newCapacity, false);
+    m_Generations.resize(newCapacity, 1);
+    for (EntityID id = previousCapacity; id < newCapacity; ++id)
+    {
+        m_AvailableIDs.push(id);
+    }
+    m_MaxEntities = newCapacity;
 }
 
 EntityGeneration EntityManager::NextGeneration(EntityGeneration generation)

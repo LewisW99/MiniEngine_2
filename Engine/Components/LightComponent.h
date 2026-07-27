@@ -1,6 +1,7 @@
 #pragma once
 
 #include <glm/glm.hpp>
+#include <cstdint>
 #include <string>
 
 enum class LightType
@@ -37,7 +38,13 @@ struct LightComponent
     ShadowMode shadowMode = ShadowMode::None;
     bool castShadows = false;
     float range = 10.0f;
+    float spotInnerAngle = 30.0f;
     float spotAngle = 45.0f;
+    std::uint32_t layerMask = 0xffffffffu;
+    float shadowBias = 0.0015f;
+    float shadowNormalBias = 0.02f;
+    int shadowResolution = 1024;
+    bool staticShadowCache = true;
     float areaWidth = 2.0f;
     float areaHeight = 2.0f;
     int lightmapSize = 512;

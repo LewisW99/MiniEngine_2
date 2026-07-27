@@ -16,6 +16,7 @@
 #include "Components/DialogueComponent.h"
 #include "Components/EnvironmentComponent.h"
 #include "Components/LightComponent.h"
+#include "Components/HierarchyComponent.h"
 #include "Components/MaterialComponent.h"
 #include "Components/MeshComponent.h"
 #include "Components/ParticleEffectComponent.h"
@@ -23,6 +24,10 @@
 #include "Components/PostProcessVolumeComponent.h"
 #include "Components/PopulationComponent.h"
 #include "Components/PlayerControllerComponent.h"
+#include "Serialization/AtomicJsonFile.h"
+#include "Serialization/AnimationSerialization.h"
+#include "Serialization/ComponentSchema.h"
+#include "Serialization/RegisteredComponentSerializers.h"
 #include "Components/ScenePersistenceComponent.h"
 #include "Components/StaticSceneComponent.h"
 #include "ECS/ComponentManager.h"
@@ -51,17 +56,11 @@ public:
         prefab_json root;
         root["format"] = "MiniEnginePrefab";
         root["version"] = CurrentPrefabVersion;
+        root["componentVersions"] = ComponentSchema::CurrentVersions();
         root["name"] = meta.names.count(entity.id) ? meta.names.at(entity.id) : "Prefab";
         WriteEntity(root["entity"], entity, comps);
 
-        std::ofstream file(path);
-        if (!file.is_open())
-        {
-            return false;
-        }
-
-        file << root.dump(4);
-        return true;
+        return AtomicJsonFile::Save(path, root);
     }
 
     static Entity Instantiate(const std::filesystem::path& path,
@@ -98,6 +97,7 @@ public:
 
         const Entity entity = entities.CreateEntity();
         const auto& entry = root["entity"];
+        ComponentSchema::ReportUnknownEntityFields(entry, path.generic_string());
         const std::string defaultName = ReadStringField(root, "name", "Prefab Entity");
         meta.SetName(entity, defaultName);
         ReadEntity(entry, entity, comps);
@@ -114,7 +114,7 @@ public:
 private:
     static bool MigratePrefabRoot(prefab_json& root, const std::filesystem::path& path)
     {
-        const int version = ReadIntField(root, "version", 0);
+        int version = ReadIntField(root, "version", 0);
         if (version > CurrentPrefabVersion)
         {
             std::cerr << "[PrefabSerializer] Prefab version " << version
@@ -123,14 +123,29 @@ private:
             return false;
         }
 
-        if (version == 0)
+        while (version < CurrentPrefabVersion)
         {
-            std::cerr << "[PrefabSerializer] Loading legacy prefab without a version field: "
-                << path << "\n";
+            if (version == 0)
+            {
+                std::cerr << "[PrefabSerializer] Migrating legacy prefab schema 0 to 1: " << path << "\n";
+                version = 1;
+                root["version"] = version;
+                continue;
+            }
+            if (version == 1)
+            {
+                root["componentVersions"] = ComponentSchema::CurrentVersions();
+                version = 2;
+                root["version"] = version;
+                continue;
+            }
+            std::cerr << "[PrefabSerializer] No migration registered from schema " << version << " for " << path << "\n";
+            return false;
         }
 
         root["format"] = "MiniEnginePrefab";
         root["version"] = CurrentPrefabVersion;
+        if (!root.contains("componentVersions")) root["componentVersions"] = ComponentSchema::CurrentVersions();
         return true;
     }
 
@@ -206,15 +221,7 @@ private:
 
     static void WriteEntity(prefab_json& entry, const Entity entity, const ComponentManager& comps)
     {
-        if (comps.HasComponent<TransformComponent>(entity))
-        {
-            const auto& transform = comps.GetComponent<TransformComponent>(entity);
-            entry["transform"] = {
-                { "position", { transform.position.x, transform.position.y, transform.position.z } },
-                { "rotation", { transform.rotation.x, transform.rotation.y, transform.rotation.z } },
-                { "scale", { transform.scale.x, transform.scale.y, transform.scale.z } }
-            };
-        }
+        RegisteredComponentSerializers::Builtins().WriteAll(entity, comps, entry);
 
         if (comps.HasComponent<MeshComponent>(entity))
         {
@@ -276,7 +283,13 @@ private:
                 { "shadowMode", static_cast<int>(light.shadowMode) },
                 { "castShadows", light.castShadows },
                 { "range", light.range },
+                { "spotInnerAngle", light.spotInnerAngle },
                 { "spotAngle", light.spotAngle },
+                { "layerMask", light.layerMask },
+                { "shadowBias", light.shadowBias },
+                { "shadowNormalBias", light.shadowNormalBias },
+                { "shadowResolution", light.shadowResolution },
+                { "staticShadowCache", light.staticShadowCache },
                 { "areaWidth", light.areaWidth },
                 { "areaHeight", light.areaHeight },
                 { "lightmapSize", light.lightmapSize },
@@ -350,8 +363,11 @@ private:
                 { "priority", post.priority },
                 { "blendDistance", post.blendDistance },
                 { "blendWeight", post.blendWeight },
+                { "overrides", post.overrides },
                 { "bloom", post.bloom },
                 { "bloomIntensity", post.bloomIntensity },
+                { "bloomThreshold", post.bloomThreshold },
+                { "bloomSoftKnee", post.bloomSoftKnee },
                 { "exposure", post.exposure },
                 { "contrast", post.contrast },
                 { "saturation", post.saturation },
@@ -362,6 +378,7 @@ private:
                 { "lutPath", post.lutPath },
                 { "lutIntensity", post.lutIntensity },
                 { "toneMapping", static_cast<int>(post.toneMapping) },
+                { "fxaa", post.fxaa },
                 { "depthOfField", post.depthOfField },
                 { "focalDistance", post.focalDistance },
                 { "aperture", post.aperture }
@@ -395,13 +412,21 @@ private:
             entry["script"] = {
                 { "path", script.ScriptPath },
                 { "logicMode", static_cast<int>(script.LogicMode) },
+                { "packageMode", static_cast<int>(script.PackageMode) },
                 { "visualGraphPath", script.VisualGraphPath },
+                { "useOnCreate", script.UseOnCreate },
+                { "useOnEnable", script.UseOnEnable },
                 { "useOnStart", script.UseOnStart },
                 { "useOnUpdate", script.UseOnUpdate },
+                { "useOnFixedUpdate", script.UseOnFixedUpdate },
+                { "useOnDisable", script.UseOnDisable },
+                { "useOnDestroy", script.UseOnDestroy },
                 { "useOnCollision", script.UseOnCollision },
                 { "useOnTrigger", script.UseOnTrigger },
                 { "useOnInput", script.UseOnInput },
-                { "useOnSceneLoaded", script.UseOnSceneLoaded }
+                { "useOnEvent", script.UseOnEvent },
+                { "useOnSceneLoaded", script.UseOnSceneLoaded },
+                { "preserveStateOnReload", script.PreserveStateOnReload }
             };
             AssetReference::WriteGuid(entry["script"], "guid", script.ScriptPath);
             AssetReference::WriteGuid(entry["script"], "visualGraphGuid", script.VisualGraphPath);
@@ -429,7 +454,14 @@ private:
             const auto& collider = comps.GetComponent<ColliderComponent>(entity);
             entry["collider"] = {
                 { "halfExtents", { collider.halfExtents.x, collider.halfExtents.y, collider.halfExtents.z } },
-                { "isStatic", collider.isStatic }
+                { "shape", static_cast<int>(collider.shape) },
+                { "bodyType", static_cast<int>(collider.bodyType) },
+                { "radius", collider.radius },
+                { "capsuleHalfHeight", collider.capsuleHalfHeight },
+                { "isStatic", collider.isStatic },
+                { "mode", static_cast<int>(collider.mode) },
+                { "layer", collider.layer },
+                { "mask", collider.mask }
             };
         }
 
@@ -438,7 +470,10 @@ private:
             const auto& physics = comps.GetComponent<PhysicsComponent>(entity);
             entry["physics"] = {
                 { "enabled", physics.enabled },
-                { "mass", physics.mass }
+                { "mass", physics.mass },
+                { "linearDamping", physics.linearDamping },
+                { "velocity", { physics.velocity.x, physics.velocity.y, physics.velocity.z } },
+                { "useGravity", physics.useGravity }
             };
         }
 
@@ -455,6 +490,8 @@ private:
                 { "minDistance", audio.minDistance },
                 { "maxDistance", audio.maxDistance },
                 { "bus", static_cast<int>(audio.bus) },
+                { "priority", audio.priority },
+                { "streaming", audio.streaming },
                 { "enabled", audio.enabled }
             };
             AssetReference::WriteGuid(entry["audioSource"], "guid", audio.path);
@@ -513,6 +550,7 @@ private:
                 { "clip", clip },
                 { "events", events }
             };
+            entry["animation"].update(AnimationSerialization::WriteAdvanced(animation));
             AssetReference::WriteGuid(entry["animation"], "animationAssetGuid", animation.animationAsset);
         }
 
@@ -532,16 +570,8 @@ private:
 
     static void ReadEntity(const prefab_json& entry, const Entity entity, ComponentManager& comps)
     {
-        if (entry.contains("transform"))
-        {
-            TransformComponent transform;
-            const auto& tr = entry["transform"];
-            transform.position = { tr["position"][0], tr["position"][1], tr["position"][2] };
-            transform.rotation = { tr["rotation"][0], tr["rotation"][1], tr["rotation"][2] };
-            transform.scale = { tr["scale"][0], tr["scale"][1], tr["scale"][2] };
-            comps.AddComponent(entity, transform);
-        }
-        else
+        RegisteredComponentSerializers::Builtins().ReadAll(entity, comps, entry);
+        if (!comps.HasComponent<TransformComponent>(entity))
         {
             comps.AddComponent(entity, TransformComponent{});
         }
@@ -600,7 +630,13 @@ private:
             light.shadowMode = static_cast<ShadowMode>(lightEntry.value("shadowMode", static_cast<int>(light.shadowMode)));
             light.castShadows = lightEntry.value("castShadows", light.castShadows);
             light.range = lightEntry.value("range", light.range);
+            light.spotInnerAngle = lightEntry.value("spotInnerAngle", light.spotInnerAngle);
             light.spotAngle = lightEntry.value("spotAngle", light.spotAngle);
+            light.layerMask = lightEntry.value("layerMask", light.layerMask);
+            light.shadowBias = lightEntry.value("shadowBias", light.shadowBias);
+            light.shadowNormalBias = lightEntry.value("shadowNormalBias", light.shadowNormalBias);
+            light.shadowResolution = lightEntry.value("shadowResolution", light.shadowResolution);
+            light.staticShadowCache = lightEntry.value("staticShadowCache", light.staticShadowCache);
             light.areaWidth = lightEntry.value("areaWidth", light.areaWidth);
             light.areaHeight = lightEntry.value("areaHeight", light.areaHeight);
             light.lightmapSize = lightEntry.value("lightmapSize", light.lightmapSize);
@@ -673,8 +709,11 @@ private:
             post.priority = postEntry.value("priority", post.priority);
             post.blendDistance = postEntry.value("blendDistance", post.blendDistance);
             post.blendWeight = postEntry.value("blendWeight", post.blendWeight);
+            post.overrides = postEntry.value("overrides", post.overrides);
             post.bloom = postEntry.value("bloom", post.bloom);
             post.bloomIntensity = postEntry.value("bloomIntensity", post.bloomIntensity);
+            post.bloomThreshold = postEntry.value("bloomThreshold", post.bloomThreshold);
+            post.bloomSoftKnee = postEntry.value("bloomSoftKnee", post.bloomSoftKnee);
             post.exposure = postEntry.value("exposure", post.exposure);
             post.contrast = postEntry.value("contrast", post.contrast);
             post.saturation = postEntry.value("saturation", post.saturation);
@@ -685,6 +724,7 @@ private:
             post.lutPath = AssetReference::ReadPath(postEntry, "lutPath", "lutGuid", "");
             post.lutIntensity = postEntry.value("lutIntensity", post.lutIntensity);
             post.toneMapping = static_cast<ToneMappingMode>(postEntry.value("toneMapping", static_cast<int>(post.toneMapping)));
+            post.fxaa = postEntry.value("fxaa", post.fxaa);
             post.depthOfField = postEntry.value("depthOfField", post.depthOfField);
             post.focalDistance = postEntry.value("focalDistance", post.focalDistance);
             post.aperture = postEntry.value("aperture", post.aperture);
@@ -715,13 +755,21 @@ private:
             ScriptComponent script;
             script.ScriptPath = AssetReference::ReadPath(entry["script"], "path", "guid", "");
             script.LogicMode = static_cast<ScriptLogicMode>(entry["script"].value("logicMode", static_cast<int>(script.LogicMode)));
+            script.PackageMode = static_cast<ScriptPackageMode>(entry["script"].value("packageMode", static_cast<int>(script.PackageMode)));
             script.VisualGraphPath = AssetReference::ReadPath(entry["script"], "visualGraphPath", "visualGraphGuid", "");
+            script.UseOnCreate = entry["script"].value("useOnCreate", script.UseOnCreate);
+            script.UseOnEnable = entry["script"].value("useOnEnable", script.UseOnEnable);
             script.UseOnStart = entry["script"].value("useOnStart", script.UseOnStart);
             script.UseOnUpdate = entry["script"].value("useOnUpdate", script.UseOnUpdate);
+            script.UseOnFixedUpdate = entry["script"].value("useOnFixedUpdate", script.UseOnFixedUpdate);
+            script.UseOnDisable = entry["script"].value("useOnDisable", script.UseOnDisable);
+            script.UseOnDestroy = entry["script"].value("useOnDestroy", script.UseOnDestroy);
             script.UseOnCollision = entry["script"].value("useOnCollision", script.UseOnCollision);
             script.UseOnTrigger = entry["script"].value("useOnTrigger", script.UseOnTrigger);
             script.UseOnInput = entry["script"].value("useOnInput", script.UseOnInput);
+            script.UseOnEvent = entry["script"].value("useOnEvent", script.UseOnEvent);
             script.UseOnSceneLoaded = entry["script"].value("useOnSceneLoaded", script.UseOnSceneLoaded);
+            script.PreserveStateOnReload = entry["script"].value("preserveStateOnReload", script.PreserveStateOnReload);
             comps.AddComponent(entity, script);
         }
 
@@ -755,7 +803,15 @@ private:
                 colliderEntry["halfExtents"][1],
                 colliderEntry["halfExtents"][2]
             };
+            collider.shape = static_cast<ColliderShape>(colliderEntry.value("shape", static_cast<int>(collider.shape)));
+            collider.bodyType = static_cast<PhysicsBodyType>(colliderEntry.value("bodyType", static_cast<int>(collider.bodyType)));
+            collider.radius = colliderEntry.value("radius", collider.radius);
+            collider.capsuleHalfHeight = colliderEntry.value("capsuleHalfHeight", collider.capsuleHalfHeight);
             collider.isStatic = colliderEntry.value("isStatic", false);
+            if (collider.isStatic) collider.bodyType = PhysicsBodyType::Static;
+            collider.mode = static_cast<CollisionMode>(colliderEntry.value("mode", static_cast<int>(collider.mode)));
+            collider.layer = colliderEntry.value("layer", collider.layer);
+            collider.mask = colliderEntry.value("mask", collider.mask);
             comps.AddComponent(entity, collider);
         }
 
@@ -764,6 +820,10 @@ private:
             PhysicsComponent physics;
             physics.enabled = entry["physics"].value("enabled", physics.enabled);
             physics.mass = entry["physics"].value("mass", physics.mass);
+            physics.linearDamping = entry["physics"].value("linearDamping", physics.linearDamping);
+            if (entry["physics"].contains("velocity") && entry["physics"]["velocity"].size() >= 3)
+                physics.velocity = { entry["physics"]["velocity"][0], entry["physics"]["velocity"][1], entry["physics"]["velocity"][2] };
+            physics.useGravity = entry["physics"].value("useGravity", physics.useGravity);
             comps.AddComponent(entity, physics);
         }
 
@@ -780,6 +840,8 @@ private:
             audio.minDistance = audioEntry.value("minDistance", audio.minDistance);
             audio.maxDistance = audioEntry.value("maxDistance", audio.maxDistance);
             audio.bus = static_cast<AudioBus>(audioEntry.value("bus", static_cast<int>(audio.bus)));
+            audio.priority = audioEntry.value("priority", audio.priority);
+            audio.streaming = audioEntry.value("streaming", audio.streaming);
             audio.enabled = audioEntry.value("enabled", true);
             comps.AddComponent(entity, audio);
         }
@@ -864,6 +926,7 @@ private:
                 }
             }
 
+            AnimationSerialization::ReadAdvanced(animationEntry, animation);
             comps.AddComponent(entity, animation);
         }
 

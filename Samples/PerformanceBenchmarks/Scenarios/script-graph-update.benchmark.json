@@ -1,0 +1,1 @@
+{"format":"MiniEngineBenchmarkScenario","version":1,"id":"script-graph-update","seed":13007,"warmupFrames":180,"sampleFrames":600,"workload":{"entities":12000,"materials":8,"lights":2,"particles":0,"streamingMegabytes":0,"physicsBodies":0,"scriptInstances":10000}}

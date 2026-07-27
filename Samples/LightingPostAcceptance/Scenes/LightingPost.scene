@@ -1,0 +1,599 @@
+{
+  "format": "MiniEngineScene",
+  "version": 2,
+  "componentVersions": {
+    "LightComponent": 2,
+    "PostProcessVolumeComponent": 2,
+    "StaticSceneComponent": 1,
+    "TransformComponent": 1,
+    "MeshComponent": 1,
+    "MaterialComponent": 1,
+    "EnvironmentComponent": 1
+  },
+  "entities": [
+    {
+      "id": 0,
+      "generation": 1,
+      "name": "Ground",
+      "tag": "Acceptance",
+      "transform": {
+        "position": [
+          0,
+          -1,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          12,
+          0.5,
+          12
+        ]
+      },
+      "mesh": {
+        "path": "builtin://cube"
+      },
+      "material": {
+        "albedo": [
+          0.24,
+          0.27,
+          0.31
+        ],
+        "tint": [
+          1,
+          1,
+          1
+        ],
+        "useTexture": false,
+        "specular": 0.35,
+        "shininess": 32,
+        "roughness": 0.4,
+        "metallic": 0.05,
+        "ambientOcclusion": 1,
+        "emissionStrength": 0,
+        "opacity": 1,
+        "blendMode": 0,
+        "twoSided": false
+      },
+      "staticScene": {
+        "isStatic": true,
+        "includeInLightBake": true,
+        "contributeGI": true,
+        "receiveLightmap": true,
+        "castBakedShadows": true,
+        "lightmapSize": 64,
+        "lightmapPath": "",
+        "lightmapUvScale": [
+          1,
+          1
+        ],
+        "lightmapUvOffset": [
+          0,
+          0
+        ],
+        "bakedLighting": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "id": 1,
+      "generation": 1,
+      "name": "Shadow Receiver",
+      "tag": "Acceptance",
+      "transform": {
+        "position": [
+          0,
+          0,
+          -2
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          2,
+          2,
+          2
+        ]
+      },
+      "mesh": {
+        "path": "builtin://cube"
+      },
+      "material": {
+        "albedo": [
+          0.75,
+          0.25,
+          0.18
+        ],
+        "tint": [
+          1,
+          1,
+          1
+        ],
+        "useTexture": false,
+        "specular": 0.35,
+        "shininess": 32,
+        "roughness": 0.4,
+        "metallic": 0.05,
+        "ambientOcclusion": 1,
+        "emissionStrength": 0,
+        "opacity": 1,
+        "blendMode": 0,
+        "twoSided": false
+      },
+      "staticScene": {
+        "isStatic": true,
+        "includeInLightBake": true,
+        "contributeGI": true,
+        "receiveLightmap": true,
+        "castBakedShadows": true,
+        "lightmapSize": 64,
+        "lightmapPath": "",
+        "lightmapUvScale": [
+          1,
+          1
+        ],
+        "lightmapUvOffset": [
+          0,
+          0
+        ],
+        "bakedLighting": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "id": 2,
+      "generation": 1,
+      "name": "Shadow Caster",
+      "tag": "Acceptance",
+      "transform": {
+        "position": [
+          -1.6,
+          1,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          3,
+          1
+        ]
+      },
+      "mesh": {
+        "path": "builtin://cube"
+      },
+      "material": {
+        "albedo": [
+          0.18,
+          0.42,
+          0.82
+        ],
+        "tint": [
+          1,
+          1,
+          1
+        ],
+        "useTexture": false,
+        "specular": 0.35,
+        "shininess": 32,
+        "roughness": 0.4,
+        "metallic": 0.05,
+        "ambientOcclusion": 1,
+        "emissionStrength": 0,
+        "opacity": 1,
+        "blendMode": 0,
+        "twoSided": false
+      },
+      "staticScene": {
+        "isStatic": true,
+        "includeInLightBake": true,
+        "contributeGI": true,
+        "receiveLightmap": true,
+        "castBakedShadows": true,
+        "lightmapSize": 64,
+        "lightmapPath": "",
+        "lightmapUvScale": [
+          1,
+          1
+        ],
+        "lightmapUvOffset": [
+          0,
+          0
+        ],
+        "bakedLighting": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "id": 3,
+      "generation": 1,
+      "name": "Emissive Bloom Marker",
+      "tag": "Acceptance",
+      "transform": {
+        "position": [
+          2.2,
+          1,
+          -1
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "mesh": {
+        "path": "builtin://sphere"
+      },
+      "material": {
+        "albedo": [
+          1,
+          0.55,
+          0.08
+        ],
+        "tint": [
+          1,
+          1,
+          1
+        ],
+        "useTexture": false,
+        "specular": 0.35,
+        "shininess": 32,
+        "roughness": 0.4,
+        "metallic": 0.05,
+        "ambientOcclusion": 1,
+        "emissionStrength": 5.0,
+        "opacity": 1,
+        "blendMode": 0,
+        "twoSided": false
+      }
+    },
+    {
+      "id": 4,
+      "generation": 1,
+      "name": "Directional Cascade Light",
+      "tag": "Acceptance",
+      "transform": {
+        "position": [
+          -4,
+          7,
+          5
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "light": {
+        "type": 0,
+        "mode": 2,
+        "direction": [
+          -0.45,
+          -1,
+          -0.25
+        ],
+        "color": [
+          1,
+          0.92,
+          0.78
+        ],
+        "intensity": 1.8,
+        "enabled": true,
+        "shadowMode": 2,
+        "castShadows": true,
+        "range": 30,
+        "spotInnerAngle": 25,
+        "spotAngle": 40,
+        "layerMask": 4294967295,
+        "shadowBias": 0.0015,
+        "shadowNormalBias": 0.02,
+        "shadowResolution": 1024,
+        "staticShadowCache": true,
+        "includeInBake": true,
+        "lightmapSize": 256,
+        "ambientOcclusion": 0.25
+      }
+    },
+    {
+      "id": 5,
+      "generation": 1,
+      "name": "Warm Spot Shadow",
+      "tag": "Acceptance",
+      "transform": {
+        "position": [
+          -3,
+          4,
+          3
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "light": {
+        "type": 2,
+        "mode": 2,
+        "direction": [
+          0.35,
+          -0.65,
+          -0.68
+        ],
+        "color": [
+          1,
+          0.32,
+          0.12
+        ],
+        "intensity": 12,
+        "enabled": true,
+        "shadowMode": 2,
+        "castShadows": true,
+        "range": 14,
+        "spotInnerAngle": 22,
+        "spotAngle": 42,
+        "layerMask": 4294967295,
+        "shadowBias": 0.0015,
+        "shadowNormalBias": 0.02,
+        "shadowResolution": 1024,
+        "staticShadowCache": true,
+        "includeInBake": true,
+        "lightmapSize": 256,
+        "ambientOcclusion": 0.25
+      }
+    },
+    {
+      "id": 6,
+      "generation": 1,
+      "name": "Cool Point Light",
+      "tag": "Acceptance",
+      "transform": {
+        "position": [
+          3,
+          2,
+          1
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "light": {
+        "type": 1,
+        "mode": 0,
+        "direction": [
+          0,
+          -1,
+          0
+        ],
+        "color": [
+          0.12,
+          0.35,
+          1
+        ],
+        "intensity": 18,
+        "enabled": true,
+        "shadowMode": 0,
+        "castShadows": false,
+        "range": 9,
+        "spotInnerAngle": 25,
+        "spotAngle": 40,
+        "layerMask": 4294967295,
+        "shadowBias": 0.0015,
+        "shadowNormalBias": 0.02,
+        "shadowResolution": 1024,
+        "staticShadowCache": true,
+        "includeInBake": false,
+        "lightmapSize": 256,
+        "ambientOcclusion": 0.25
+      }
+    },
+    {
+      "id": 7,
+      "generation": 1,
+      "name": "Area Approximation",
+      "tag": "Acceptance",
+      "transform": {
+        "position": [
+          0,
+          3,
+          -4
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "light": {
+        "type": 3,
+        "mode": 0,
+        "direction": [
+          0,
+          -1,
+          0
+        ],
+        "color": [
+          0.25,
+          1,
+          0.45
+        ],
+        "intensity": 4,
+        "enabled": true,
+        "shadowMode": 0,
+        "castShadows": false,
+        "range": 7,
+        "spotInnerAngle": 25,
+        "spotAngle": 40,
+        "layerMask": 4294967295,
+        "shadowBias": 0.0015,
+        "shadowNormalBias": 0.02,
+        "shadowResolution": 1024,
+        "staticShadowCache": true,
+        "includeInBake": false,
+        "lightmapSize": 256,
+        "ambientOcclusion": 0.25
+      }
+    },
+    {
+      "id": 8,
+      "generation": 1,
+      "name": "Ambient Fill",
+      "tag": "Acceptance",
+      "transform": {
+        "position": [
+          0,
+          0,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "light": {
+        "type": 4,
+        "mode": 0,
+        "direction": [
+          0,
+          -1,
+          0
+        ],
+        "color": [
+          0.08,
+          0.1,
+          0.16
+        ],
+        "intensity": 1,
+        "enabled": true,
+        "shadowMode": 0,
+        "castShadows": false,
+        "range": 1,
+        "spotInnerAngle": 25,
+        "spotAngle": 40,
+        "layerMask": 4294967295,
+        "shadowBias": 0.0015,
+        "shadowNormalBias": 0.02,
+        "shadowResolution": 1024,
+        "staticShadowCache": true,
+        "includeInBake": false,
+        "lightmapSize": 256,
+        "ambientOcclusion": 0.25
+      }
+    },
+    {
+      "id": 9,
+      "generation": 1,
+      "name": "Environment",
+      "tag": "Acceptance",
+      "environment": {
+        "ambientColor": [
+          0.08,
+          0.09,
+          0.12
+        ],
+        "skyColor": [
+          0.12,
+          0.16,
+          0.25
+        ],
+        "skyboxPath": "",
+        "globalFog": false,
+        "fogColor": [
+          0.12,
+          0.16,
+          0.2
+        ],
+        "fogStart": 12,
+        "fogEnd": 45,
+        "fogDensity": 0.02,
+        "exposure": 1,
+        "timeOfDay": 12,
+        "timeOfDayEnabled": false,
+        "globalIllumination": false,
+        "bounceCount": 1,
+        "bounceIntensity": 0.3
+      }
+    },
+    {
+      "id": 10,
+      "generation": 1,
+      "name": "Global Post Process",
+      "tag": "Acceptance",
+      "postProcessVolume": {
+        "enabled": true,
+        "isGlobal": true,
+        "priority": 0,
+        "blendDistance": 5,
+        "blendWeight": 1,
+        "overrides": 511,
+        "bloom": true,
+        "bloomIntensity": 0.6,
+        "bloomThreshold": 1,
+        "bloomSoftKnee": 0.5,
+        "exposure": 1,
+        "contrast": 1.08,
+        "saturation": 1.05,
+        "vignette": true,
+        "vignetteStrength": 0.18,
+        "chromaticAberration": 0.001,
+        "colorGrading": true,
+        "lutPath": "Assets/ColorGrading/Warm.cube",
+        "lutIntensity": 0.35,
+        "toneMapping": 3,
+        "fxaa": true,
+        "depthOfField": false,
+        "focalDistance": 8,
+        "aperture": 2.8
+      }
+    }
+  ]
+}

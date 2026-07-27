@@ -1,4 +1,3 @@
-#include "pch.h"
 #include "SceneCullingDemo.h"
 
 //Test scene with some nodes

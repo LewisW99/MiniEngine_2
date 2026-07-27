@@ -1,0 +1,14 @@
+{
+  "format":"MiniEngineProject","version":1,"engine":"MiniEngine","engineVersion":"0.1.0-alpha",
+  "name":"RuntimeGameplayAcceptance","runtimeId":"RuntimeGameplayAcceptance","assetDir":"Assets","sceneDir":"Scenes","configDir":"Config",
+  "activeScene":"Scenes/Hub.scene","startupScene":"Scenes/Hub.scene","buildOutputDir":"PackagedBuild",
+  "scenes":[
+    {"id":"gameplay-hub","name":"Gameplay Hub","path":"Scenes/Hub.scene"},
+    {"id":"gameplay-arena","name":"Gameplay Arena","path":"Scenes/Arena.scene"}
+  ],
+  "build":{"startupSceneId":"gameplay-hub","scenes":[
+    {"sceneId":"gameplay-hub","buildIndex":0,"included":true},
+    {"sceneId":"gameplay-arena","buildIndex":1,"included":true}
+  ]},
+  "buildProfile":{"profile":"Development","renderProfile":"modern-balanced","copyAssets":true,"copyScripts":true,"includeDebugConsole":true,"fullscreen":false,"windowWidth":1280,"windowHeight":720}
+}

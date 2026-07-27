@@ -14,7 +14,10 @@ public:
     static const Mesh* GetMesh(const std::string& path);
 
     static GLuint LoadTexture(const std::string& path);
+    static GLuint LoadTexture(const std::string& path, bool srgb);
     static GLuint GetTexture(const std::string& path);
+    static GLuint GetTexture(const std::string& path, bool srgb);
+    static GLuint GetCubeLut(const std::string& path, int* sizeOut = nullptr);
 
     static void Clear();
 
@@ -69,4 +72,5 @@ private:
     static std::unordered_map<std::string, Mesh> s_Meshes;
     static std::unordered_map<std::string, TextureResource> s_Textures;
     static std::unordered_set<std::string> s_FailedMeshes;
+    static std::unordered_set<std::string> s_FailedTextures;
 };

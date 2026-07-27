@@ -1,56 +1,33 @@
 # Lua Scripting API
 
-MiniEngine loads each `ScriptComponent` into its own Lua environment. Lifecycle functions and script globals do not collide between entities.
+MiniEngine Lua 2.0 loads every `ScriptComponent` into an isolated environment with an entity owner and a serializable `State` table. Runtime bindings, visual-graph eligibility, generated docs, and language-server stubs share `ScriptApiRegistry` and Phase 4 component metadata. The current API version is `2` (`Engine.ApiVersion()`).
 
-## Lifecycle
+## Lifecycle order
 
-Supported public-alpha callbacks:
-
-```lua
-function OnStart(self)
-end
-
-function OnUpdate(self, dt)
-end
-```
-
-Some systems can call named Lua functions for UI, trigger/collision, and animation-event flows when those components are configured.
-
-## Common APIs
-
-- `Transform`: translate, rotate, read/write transform values.
-- `Input`: mapped action and axis queries from `Config/input_bindings.json`.
-- `Physics`: raycast helpers for interaction checks.
-- `Entity`: destroy and entity helper operations.
-- `Material`: simple material setters.
-- `Light`: light intensity/color helpers.
-- `Audio`: source controls, one-shots, bus volume.
-- `Scene`: load by name or build index.
-- `Save`: small key-value save slots.
-- `Dialogue`: lookup and simple dialogue helpers.
-- `RuntimeUI`: callback target integration.
-
-## Example
+For a newly enabled script the order is `OnCreate`, `OnEnable`, `OnStart`, then `OnUpdate`. `OnFixedUpdate` runs on the fixed 60 Hz accumulator. `OnDisable` runs when disabled and before destruction; `OnDestroy` runs once for a created instance. Supported event callbacks are `OnCollisionEnter/Stay/Exit`, `OnTriggerEnter/Stay/Exit`, `OnInput(self, action)`, and `OnEvent(self, name, payload)`. Extra structural changes are applied at the end-of-frame safe point.
 
 ```lua
-local used = false
+State = State or { score = 0 }
 
-function OnStart(self)
-    used = Save.GetBool("sample_used", false)
+function OnCreate(self)
+    State.score = State.score or 0
 end
 
 function OnUpdate(self, dt)
     Transform.Rotate(self, 0, 45 * dt, 0)
+end
 
-    if not used and Input.Pressed("Interact") then
-        used = true
-        Save.SetBool("sample_used", true)
-        Save.WriteSlot("slot1")
-        print("Saved sample_used to slot1")
-    end
+function OnEvent(self, name, payload)
+    if name == "Pickup" then State.score = State.score + 1 end
 end
 ```
 
-## Error Handling
+## API families
 
-Lua errors disable only the failing `ScriptComponent`. The inspector and Project Health panel show the last script error so a broken script does not take down the whole editor session.
+`Transform`, `Entity`, `Physics`, `Material`, `Light`, `Audio`, `Scene`, `Save`, `Dialogue`, `Input`, `Graph`, and `Engine` are runtime-safe modules. `Graph.Publish(name, payload)` sends an event to visual graphs. Visual `PublishEvent` actions are delivered to Lua `OnEvent` with identical generational entity and string payload semantics.
+
+Use **Scripts > Generate Lua API Docs / Stubs** to write `Generated/Lua/MiniEngine-Lua-API.md` and the EmmyLua-compatible `Generated/Lua/MiniEngine.lua` file for the active project.
+
+## Errors and debugging
+
+Errors disable only the failing component. Diagnostics include asset path, line, entity handle, callback, and traceback. The Script Errors panel can pause/resume, show the call stack and serializable State locals, jump to source, and host beta callback breakpoints. See `docs/SCRIPTING_SECURITY.md` for sandbox and package behavior.

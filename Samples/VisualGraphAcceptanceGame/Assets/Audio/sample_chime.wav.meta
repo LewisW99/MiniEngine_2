@@ -1,0 +1,25 @@
+{
+    "cacheVersion": 1,
+    "dependencies": [],
+    "guid": "a7-visual-graph-acceptance-chime",
+    "importCachePath": ".mini/cache/imports/a7-visual-graph-acceptance-chime/sample_chime.wav",
+    "importSettings": {
+        "bus": "SFX",
+        "spatial": false
+    },
+    "importedPath": "Assets/Audio/sample_chime.wav",
+    "importerVersion": 1,
+    "lastImportWarnings": [],
+    "lastWriteTime": 134292952671259382,
+    "outputs": [
+        ".mini/cache/imports/a7-visual-graph-acceptance-chime/sample_chime.wav",
+        ".mini/cache/thumbnails/a7-visual-graph-acceptance-chime.json"
+    ],
+    "settingsHash": "240ba8dc94621de1",
+    "sourceHash": "345078241b09f175",
+    "sourcePath": "Assets/Audio/sample_chime.wav",
+    "thumbnailCachePath": ".mini/cache/thumbnails/a7-visual-graph-acceptance-chime.json",
+    "thumbnailStatus": "waveform-thumbnail ready",
+    "type": "Audio",
+    "version": 2
+}

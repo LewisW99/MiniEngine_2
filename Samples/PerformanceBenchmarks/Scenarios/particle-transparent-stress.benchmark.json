@@ -1,0 +1,1 @@
+{"format":"MiniEngineBenchmarkScenario","version":1,"id":"particle-transparent-stress","seed":13004,"warmupFrames":180,"sampleFrames":600,"workload":{"entities":1000,"materials":16,"lights":8,"particles":100000,"streamingMegabytes":0,"physicsBodies":0,"scriptInstances":0}}

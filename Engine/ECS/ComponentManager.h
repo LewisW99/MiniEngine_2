@@ -3,7 +3,11 @@
 #include <unordered_map>
 #include <typeindex>
 #include "ComponentArray.h"
+#include "ComponentMetadata.h"
+#include "BuiltinComponentMetadata.h"
 #include <iostream>
+#include <algorithm>
+#include <vector>
 
 // ------------------------------------------------------------
 // ComponentManager - owns all component arrays by type
@@ -31,6 +35,10 @@ public:
 
         m_ComponentArrays[ti] =
             std::make_shared<ComponentArray<T>>();
+        const std::string componentName = debugName != nullptr ? debugName : "Component";
+        const ComponentTypeId componentId = HashComponentTypeName(componentName);
+        m_TypeIds[ti] = componentId;
+        m_Metadata[componentId] = BuiltinComponentMetadata::Create(componentName);
 
         std::cerr
             << "[ComponentManager] "
@@ -113,6 +121,41 @@ public:
         ) != m_ComponentArrays.end();
     }
 
+    template<typename T>
+    [[nodiscard]] const ComponentMetadata* GetMetadata() const
+    {
+        const auto typeIt = m_TypeIds.find(std::type_index(typeid(T)));
+        return typeIt == m_TypeIds.end() ? nullptr : FindMetadata(typeIt->second);
+    }
+
+    [[nodiscard]] const ComponentMetadata* FindMetadata(const ComponentTypeId id) const
+    {
+        const auto it = m_Metadata.find(id);
+        return it == m_Metadata.end() ? nullptr : &it->second;
+    }
+
+    [[nodiscard]] std::vector<ComponentMetadata> GetAllMetadata() const
+    {
+        std::vector<ComponentMetadata> result;
+        result.reserve(m_Metadata.size());
+        for (const auto& [id, metadata] : m_Metadata) { (void)id; result.push_back(metadata); }
+        std::sort(result.begin(), result.end(), [](const ComponentMetadata& lhs, const ComponentMetadata& rhs)
+            { return lhs.stableGuid < rhs.stableGuid; });
+        return result;
+    }
+
+    template<typename T, typename Fn>
+    void ForEach(Fn&& fn)
+    {
+        GetArray<T>()->ForEach(std::forward<Fn>(fn));
+    }
+
+    template<typename T, typename Fn>
+    void ForEach(Fn&& fn) const
+    {
+        GetArray<T>()->ForEach(std::forward<Fn>(fn));
+    }
+
     void DumpRegisteredComponents() const
     {
         std::cerr << "---- Registered Components ----\n";
@@ -127,6 +170,8 @@ public:
 
 private:
     std::unordered_map<std::type_index, std::shared_ptr<IComponentArray>> m_ComponentArrays;
+    std::unordered_map<ComponentTypeId, ComponentMetadata> m_Metadata;
+    std::unordered_map<std::type_index, ComponentTypeId> m_TypeIds;
 
     template<typename T>
     std::shared_ptr<ComponentArray<T>> GetArray()

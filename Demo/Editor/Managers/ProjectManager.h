@@ -30,7 +30,7 @@ struct BuildProfileSettings
     int windowWidth = 1280;
     int windowHeight = 720;
     bool fullscreen = false;
-    std::string renderProfile{ "Modern" };
+    std::string renderProfile{ "modern-balanced" };
     bool copyAssets = true;
     bool copyScripts = true;
     bool includeDebugConsole = true;

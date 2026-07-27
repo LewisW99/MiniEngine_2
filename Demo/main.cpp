@@ -44,7 +44,7 @@
 #include "../Engine/ECS/ComponentManager.h"
 #include "../Engine/TransformSystem.h"
 
-#include "../Engine/SceneCullingDemo.h"
+#include "Demos/SceneCullingDemo.h"
 #include "../Engine/AsyncLoader.h"
 #include "../Engine/EventBus.h"
 #include "../Engine/SaveGameManager.h"
@@ -55,12 +55,13 @@
 
 #include "../Engine/Renderer.h"
 #include "../Engine/Rendering/Camera.h"
+#include "../Engine/Scalability/Scalability.h"
 #include "Editor.h"
 
-#include "../Engine/Scripting/LuaTest.h"
 
 #include <GL/glew.h>
 #include "imgui.h"
+#include "../Engine/Editor/Design/EditorTheme.h"
 #include "ImGuiCompat.h"
 #include <imgui_internal.h>
 #include "backends/imgui_impl_sdl2.h"
@@ -95,11 +96,13 @@
 #include "../Engine/Systems/AudioSystem.h"
 #include "../Engine/Systems/NavigationSystem.h"
 #include "../Engine/Systems/PopulationSystem.h"
-#include "../Engine/Systems/UISystem.h"
+#include "RuntimeUI/UISystem.h"
 #include "../Engine/Components/ColliderComponent.h"
 #include "../Engine/Components/DialogueComponent.h"
 #include "../Engine/Components/EnvironmentComponent.h"
 #include "../Engine/Components/LightComponent.h"
+#include "../Engine/Components/HierarchyComponent.h"
+#include "../Engine/Systems/HierarchySystem.h"
 #include "../Engine/Components/MaterialComponent.h"
 #include "../Engine/Components/MeshComponent.h"
 #include "../Engine/Components/ParticleEffectComponent.h"
@@ -173,9 +176,10 @@ namespace
         int windowWidth = 1280;
         int windowHeight = 720;
         bool fullscreen = false;
-        std::string renderProfile{ "Modern" };
+        std::string renderProfile{ "modern-balanced" };
         bool includeDebugConsole = true;
         bool simulateCrashReport = false;
+        bool trustedProjectScripts = false;
     };
 
     std::string EscapeJsonString(const std::string& value)
@@ -815,6 +819,10 @@ namespace
             {
                 options.simulateCrashReport = true;
             }
+            else if (arg == "--trusted-project-scripts")
+            {
+                options.trustedProjectScripts = true;
+            }
             else if (arg == "--scene" && i + 1 < argc)
             {
                 options.sceneOverride = argv[++i];
@@ -1213,7 +1221,8 @@ int RunMiniEngine(int argc, char** argv) {
     if (gameRuntimeMode)
     {
         runtimeLog.Open(executableDir / "Logs" / "runtime.log", runtimeOptions);
-        RunPackageSelfCheck(executableDir, runtimeOptions);
+        if (!runtimeOptions.runtimeRoot.empty() || std::filesystem::exists(executableDir / "Config" / "runtime.cfg"))
+            RunPackageSelfCheck(executableDir, runtimeOptions);
     }
 
     if (runtimeOptions.launchMode == LaunchMode::CreateProject)
@@ -1339,11 +1348,53 @@ int RunMiniEngine(int argc, char** argv) {
     // ---------------- Renderer / Camera Init ----------------
     Renderer renderer;
     renderer.Init();
-    if (runtimeOptions.renderProfile == "RetroPSX")
-    {
-        renderer.renderProfile = Renderer::RenderProfile::RetroPSX;
-        renderer.retroSettings.enabled = true;
-    }
+    SDL_DisplayMode displayMode{};
+    const int displayIndex = SDL_GetWindowDisplayIndex(window);
+    if (displayIndex >= 0) SDL_GetCurrentDisplayMode(displayIndex, &displayMode);
+    const char* gpuVendorText = reinterpret_cast<const char*>(glGetString(GL_VENDOR));
+    const char* gpuRendererText = reinterpret_cast<const char*>(glGetString(GL_RENDERER));
+    const HardwareProfile hardwareProfile = ScalabilityResolver::ProbeLocal(
+        renderer.GetCapabilities(), gpuVendorText != nullptr ? gpuVendorText : "",
+        gpuRendererText != nullptr ? gpuRendererText : "", displayMode.w, displayMode.h, displayMode.refresh_rate);
+    QualityBudgets activeQualityBudgets = ScalabilityResolver::Budgets(QualityPreset::Balanced);
+    DynamicResolutionController dynamicResolution;
+    auto applyRenderProfile = [&](const std::string& storedProfile)
+        {
+            const std::string requestedProfile = storedProfile == "RetroPSX" ? "psx-clean" :
+                (storedProfile == "Modern" ? "modern-balanced" : storedProfile);
+            RenderProfileAsset customProfile;
+            const RenderProfileAsset* selectedProfile = RenderProfileAsset::FindPreset(requestedProfile);
+            std::string profileError;
+            if (selectedProfile == nullptr && std::filesystem::path(requestedProfile).extension() == ".renderprofile")
+            {
+                const std::filesystem::path profilePath = std::filesystem::path(requestedProfile).is_absolute()
+                    ? std::filesystem::path(requestedProfile) : executableDir / requestedProfile;
+                if (RenderProfileAsset::Load(profilePath, customProfile, profileError)) selectedProfile = &customProfile;
+            }
+            const auto requestedQuality = selectedProfile == nullptr ? QualityPreset::Balanced
+                : selectedProfile->quality == RenderQualityTier::Low ? QualityPreset::Low
+                : selectedProfile->quality == RenderQualityTier::High ? QualityPreset::High
+                : selectedProfile->quality == RenderQualityTier::Ultra ? QualityPreset::Ultra : QualityPreset::Balanced;
+            ScalabilityResolution resolved;
+            if (selectedProfile != nullptr) resolved = ScalabilityResolver::Resolve(*selectedProfile, requestedQuality, hardwareProfile);
+            if (selectedProfile == nullptr || !renderer.ApplyRenderProfile(resolved.renderProfile, &profileError))
+            {
+                std::cerr << "[RenderProfile] Could not apply '" << requestedProfile << "': " << profileError
+                    << ". Falling back to Modern Balanced.\n";
+                if (const auto* fallback = RenderProfileAsset::FindPreset("modern-balanced")) renderer.ApplyRenderProfile(*fallback, nullptr);
+                return false;
+            }
+            activeQualityBudgets = resolved.budgets;
+            dynamicResolution.Configure(activeQualityBudgets.minimumResolutionScale, activeQualityBudgets.maximumResolutionScale,
+                1000.0f / static_cast<float>(std::max(activeQualityBudgets.targetFramesPerSecond, 1)));
+            renderer.SetDynamicResolutionScale(activeQualityBudgets.maximumResolutionScale);
+            renderer.SetParticleBudget(static_cast<std::size_t>(activeQualityBudgets.particles));
+            std::cout << "[RenderProfile] Applied " << selectedProfile->name << " (" << selectedProfile->id
+                << ") with " << ScalabilityResolver::Name(resolved.applied) << " budgets\n";
+            for (const auto& fallbackReason : resolved.fallbacks) std::cout << "[Scalability] " << fallbackReason << "\n";
+            return true;
+        };
+    applyRenderProfile(runtimeOptions.renderProfile);
 
     Camera camera;
     camera.SetAspect(static_cast<float>(runtimeOptions.windowWidth), static_cast<float>(runtimeOptions.windowHeight));
@@ -1371,7 +1422,7 @@ int RunMiniEngine(int argc, char** argv) {
         io.ConfigFlags |= ImGuiConfigFlags_ViewportsEnable;
     }
 
-    ImGui::StyleColorsDark();
+    EditorTheme::Apply(EditorThemeSettings{});
     ImGui_ImplSDL2_InitForOpenGL(window, gl_context);
     ImGui_ImplOpenGL3_Init("#version 330");
 
@@ -1441,6 +1492,7 @@ int RunMiniEngine(int argc, char** argv) {
     components.RegisterComponent<MaterialComponent>("MaterialComponent");
     components.RegisterComponent<MeshComponent>("MeshComponent");
     components.RegisterComponent<LightComponent>("LightComponent");
+    components.RegisterComponent<HierarchyComponent>("HierarchyComponent");
     components.RegisterComponent<TagComponent>("TagComponent");
     components.RegisterComponent<AnimationComponent>("AnimationComponent");
     components.RegisterComponent<AudioSourceComponent>("AudioSourceComponent");
@@ -1477,10 +1529,18 @@ int RunMiniEngine(int argc, char** argv) {
     inputSystem.BindAxis("MoveX", "MoveRight", "MoveLeft");
 
     ScriptSystem scriptSystem;
+    ScriptSecurityPolicy scriptSecurity;
+    scriptSecurity.trustedProject = runtimeOptions.trustedProjectScripts;
+    scriptSystem.ConfigureSecurity(scriptSecurity);
+    if (scriptSecurity.trustedProject)
+    {
+        std::cerr << "[ScriptSecurity] Trusted project capabilities enabled explicitly for this launch.\n";
+    }
     scriptSystem.Init(&components, &entities);
     scriptSystem.SetInputSystem(&inputSystem);
     AudioSystem audioSystem;
     audioSystem.Init();
+    audioSystem.SetVoiceLimit(static_cast<std::size_t>(activeQualityBudgets.audioVoices));
     scriptSystem.SetAudioSystem(&audioSystem);
     EventBus::Subscribe("AnimationAudioEvent", [&audioSystem](const EngineEvent& event)
         {
@@ -1494,7 +1554,7 @@ int RunMiniEngine(int argc, char** argv) {
 
     AsyncLoader loader(jobSystem);
     StreamingManager streamer(jobSystem);
-    int loadCounter = 0;
+    streamer.SetMemoryBudget(activeQualityBudgets.textureBytes + activeQualityBudgets.meshBytes);
 
     bool running = true;
     bool restartAfterShutdown = false;
@@ -1663,7 +1723,7 @@ int RunMiniEngine(int argc, char** argv) {
         const auto projectLoadStart = std::chrono::high_resolution_clock::now();
         if (!runtimeOptions.runtimeRoot.empty())
         {
-            const std::filesystem::path configPath = runtimeOptions.configDir.empty()
+            const std::filesystem::path runtimeConfigPath = runtimeOptions.configDir.empty()
                 ? runtimeOptions.runtimeRoot / "Config" / "game.cfg"
                 : runtimeOptions.configDir / "game.cfg";
             AppendDiagnosticEvent(logsRoot, "runtime_layout_load_requested",
@@ -1673,12 +1733,12 @@ int RunMiniEngine(int argc, char** argv) {
                 runtimeOptions.runtimeRoot,
                 runtimeOptions.assetDir.empty() ? runtimeOptions.runtimeRoot / "Assets" : runtimeOptions.assetDir,
                 runtimeOptions.sceneOverride,
-                configPath);
+                runtimeConfigPath);
             std::ostringstream layoutDetail;
             layoutDetail << "root=" << runtimeOptions.runtimeRoot.generic_string()
                 << ";scene=" << runtimeOptions.sceneOverride.generic_string()
                 << ";assets=" << runtimeOptions.assetDir.generic_string()
-                << ";config=" << configPath.generic_string()
+                << ";config=" << runtimeConfigPath.generic_string()
                 << ";renderProfile=" << runtimeOptions.renderProfile;
             AppendDiagnosticEvent(logsRoot, "runtime_layout_loaded", layoutDetail.str());
         }
@@ -1705,6 +1765,7 @@ int RunMiniEngine(int argc, char** argv) {
 
         if (running)
         {
+            if (runtimeOptions.runtimeRoot.empty()) applyRenderProfile(ProjectManager::GetActive().buildProfile.renderProfile);
             applyProjectSettings(ProjectManager::GetActive());
             inputSystem.LoadBindings((ProjectManager::GetActive().rootPath / "Config" / "input_bindings.json").string());
             const std::filesystem::path startupScene = ResolveStartupScene(runtimeOptions);
@@ -1731,7 +1792,6 @@ int RunMiniEngine(int argc, char** argv) {
             gameRuntimeMode ||
             (editor != nullptr && editor->GetEngineMode() == EngineMode::Play);
         // --- Input events ---
-        float mouseDX = 0, mouseDY = 0;
 
       
 
@@ -1807,6 +1867,8 @@ int RunMiniEngine(int argc, char** argv) {
         if (gameRuntimeMode)
         {
             telemetry.RecordFrame(dt);
+            if (renderer.GetActiveRenderProfile().pipeline == RenderPipelineFamily::ModernForward)
+                renderer.SetDynamicResolutionScale(dynamicResolution.RecordFrame(dt * 1000.0f));
         }
 
 
@@ -1847,6 +1909,8 @@ int RunMiniEngine(int argc, char** argv) {
                 scriptSystem.AutoReloadModifiedScripts(entities, components);
             }
 
+            HierarchySystem::Update(entities, components);
+
             AnimationSystem::Update(
                 entities,
                 components,
@@ -1886,19 +1950,34 @@ int RunMiniEngine(int argc, char** argv) {
                 dt
             );
 
+            scriptSystem.BeginFrame();
+            static float scriptFixedAccumulator = 0.0f;
+            constexpr float scriptFixedStep = 1.0f / 60.0f;
+            scriptFixedAccumulator = std::min(scriptFixedAccumulator + dt, scriptFixedStep * 4.0f);
+            while (scriptFixedAccumulator >= scriptFixedStep)
+            {
+                for (EntityID id = 0; id < entities.GetMaxEntities(); ++id)
+                {
+                    const Entity entity = entities.GetEntity(id);
+                    if (entities.IsAlive(entity) && components.HasComponent<ScriptComponent>(entity))
+                        scriptSystem.FixedUpdate(entity, components.GetComponent<ScriptComponent>(entity), scriptFixedStep);
+                }
+                scriptFixedAccumulator -= scriptFixedStep;
+            }
             for (EntityID id = 0; id < entities.GetMaxEntities(); ++id)
             {
-                Entity e = entities.GetEntity(id);
-
-                if (!entities.IsAlive(e))
-                    continue;
-
-                if (!components.HasComponent<ScriptComponent>(e))
-                    continue;
-
-                auto& sc = components.GetComponent<ScriptComponent>(e);
-                scriptSystem.Update(e, sc, dt);
+                const Entity entity = entities.GetEntity(id);
+                if (!entities.IsAlive(entity) || !components.HasComponent<ScriptComponent>(entity)) continue;
+                auto& script = components.GetComponent<ScriptComponent>(entity);
+                scriptSystem.Update(entity, script, dt);
+                for (const auto& [actionName, action] : inputSystem.GetActions())
+                {
+                    (void)action;
+                    if (inputSystem.Pressed(actionName))
+                        scriptSystem.NotifyInput(entity, script, actionName);
+                }
             }
+            scriptSystem.EndFrame();
 
             audioSystem.Update(entities, components);
         }

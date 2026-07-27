@@ -1,0 +1,1 @@
+{"format":"MiniEngineBenchmarkScenario","version":1,"id":"lighting-shadow-stress","seed":13003,"warmupFrames":180,"sampleFrames":600,"workload":{"entities":3000,"materials":32,"lights":256,"particles":0,"streamingMegabytes":0,"physicsBodies":0,"scriptInstances":0}}

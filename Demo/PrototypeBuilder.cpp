@@ -451,6 +451,107 @@ namespace
 
         return value.filename().generic_string();
     }
+    bool RunAssetWorker(const std::filesystem::path& workerPath,
+        const std::filesystem::path& sourceRoot,
+        const std::filesystem::path& cookedRoot,
+        std::string& error)
+    {
+#ifndef _WIN32
+        (void)workerPath; (void)sourceRoot; (void)cookedRoot;
+        error = "MiniAssetWorker process isolation is currently available on Windows only.";
+        return false;
+#else
+        if (!std::filesystem::exists(workerPath))
+        {
+            error = "MiniAssetWorker executable not found: " + workerPath.string();
+            return false;
+        }
+
+        const std::filesystem::path requestDirectory = cookedRoot.parent_path() / "RuntimeData" / "AssetWorker";
+        const std::filesystem::path stagedSourceRoot = requestDirectory / "Source";
+        const std::filesystem::path requestPath = requestDirectory / "request.json";
+        const std::filesystem::path responsePath = requestDirectory / "response.json";
+        const std::filesystem::path progressPath = requestDirectory / "progress.json";
+        std::error_code ec;
+        std::filesystem::create_directories(stagedSourceRoot, ec);
+        if (ec)
+        {
+            error = "Failed to create asset worker request directory: " + ec.message();
+            return false;
+        }
+
+        for (const char* folder : { "Assets", "Scenes" })
+        {
+            const std::filesystem::path source = sourceRoot / folder;
+            if (!std::filesystem::exists(source, ec)) { ec.clear(); continue; }
+            std::filesystem::copy(source, stagedSourceRoot / folder,
+                std::filesystem::copy_options::recursive | std::filesystem::copy_options::overwrite_existing, ec);
+            if (ec)
+            {
+                error = "Failed to stage " + std::string(folder) + " for cooking: " + ec.message();
+                return false;
+            }
+        }
+
+        nlohmann::json request = {
+            { "format", "MiniAssetWorkerRequest" }, { "version", 1 },
+            { "sourceRoot", stagedSourceRoot.generic_string() }, { "outputRoot", cookedRoot.generic_string() },
+            { "responsePath", responsePath.generic_string() }, { "progressPath", progressPath.generic_string() },
+            { "timeoutMs", 120000 }
+        };
+        {
+            std::ofstream file(requestPath, std::ios::trunc);
+            file << request.dump(2);
+            if (!file.good())
+            {
+                error = "Failed to write MiniAssetWorker request.";
+                return false;
+            }
+        }
+
+        std::wstring commandLine = L"\"" + workerPath.wstring() + L"\" --request \"" + requestPath.wstring() + L"\"";
+        std::vector<wchar_t> mutableCommand(commandLine.begin(), commandLine.end());
+        mutableCommand.push_back(L'\0');
+        STARTUPINFOW startup{};
+        startup.cb = static_cast<DWORD>(sizeof(startup));
+        PROCESS_INFORMATION process{};
+        const BOOL started = CreateProcessW(workerPath.c_str(), mutableCommand.data(), nullptr, nullptr, FALSE,
+            CREATE_NO_WINDOW, nullptr, workerPath.parent_path().c_str(), &startup, &process);
+        if (started == FALSE)
+        {
+            error = "Failed to start MiniAssetWorker (Windows error " + std::to_string(GetLastError()) + ").";
+            return false;
+        }
+
+        const DWORD waitResult = WaitForSingleObject(process.hProcess, 125000);
+        if (waitResult == WAIT_TIMEOUT)
+        {
+            TerminateProcess(process.hProcess, 4);
+            error = "MiniAssetWorker exceeded its packaging timeout.";
+        }
+        DWORD exitCode = 1;
+        GetExitCodeProcess(process.hProcess, &exitCode);
+        CloseHandle(process.hThread);
+        CloseHandle(process.hProcess);
+
+        nlohmann::json response;
+        std::ifstream responseFile(responsePath);
+        if (responseFile.is_open()) response = nlohmann::json::parse(responseFile, nullptr, false);
+        const bool succeeded = waitResult == WAIT_OBJECT_0 && exitCode == 0 && response.is_object() && response.value("success", false);
+        if (!succeeded && error.empty())
+        {
+            if (!response.is_object()) error = "MiniAssetWorker did not write a valid response.";
+            else if (response.contains("message")) error = response.value("message", "MiniAssetWorker failed.");
+            else if (response.contains("errors") && response["errors"].is_array() && !response["errors"].empty())
+                error = "MiniAssetWorker quarantined inputs: " + response["errors"].dump();
+            else error = "MiniAssetWorker failed without a message.";
+        }
+
+        std::filesystem::remove_all(requestDirectory, ec);
+        return succeeded;
+#endif
+    }
+
 }
 
 namespace
@@ -491,7 +592,7 @@ namespace
         return false;
     }
 
-    for (const auto& folder : { "Assets", "Scenes", "Scripts", "Config", "RuntimeData", "Logs" })
+    for (const auto& folder : { "Assets", "Cooked", "Scenes", "Scripts", "Config", "RenderProfiles", "Shaders", "QualityPresets", "Luts", "RuntimeData", "Logs" })
     {
         std::filesystem::create_directories(outputRoot / folder, ec);
         if (ec)
@@ -551,6 +652,11 @@ namespace
 
     const std::filesystem::path gameExePath = outputRoot / "Game.exe";
     copyIfExists(executableDir / "Demo.exe", gameExePath, true);
+    copyIfExists(executableDir / "MiniEnginePlayer.exe", outputRoot / "MiniEnginePlayer.exe", true);
+    copyIfExists(executableDir / "RenderProfiles", outputRoot / "RenderProfiles", true);
+    copyIfExists(executableDir / "Shaders", outputRoot / "Shaders", true);
+    copyIfExists(executableDir / "QualityPresets", outputRoot / "QualityPresets", true);
+    copyIfExists(executableDir / "Luts", outputRoot / "Luts", true);
     if (!std::filesystem::exists(gameExePath))
     {
         return false;
@@ -635,6 +741,14 @@ namespace
         addReport("[Packaging] Asset copy disabled by build profile.");
     }
 
+    std::string assetWorkerError;
+    if (!RunAssetWorker(executableDir / "MiniAssetWorker.exe", project.rootPath, outputRoot / "Cooked", assetWorkerError))
+    {
+        SetError(errorOut, "[Packaging] Cook failed: " + assetWorkerError);
+        return false;
+    }
+    addReport("[Packaging] Cooked project assets through MiniAssetWorker.");
+
     if (project.buildProfile.copyScripts)
     {
         const std::filesystem::path assetScriptRoot = project.rootPath / "Assets" / "Scripts";
@@ -707,6 +821,7 @@ namespace
         runtimeConfig << "startup_scene = "
             << project.startupScenePath.lexically_relative(project.rootPath).generic_string() << "\n";
         runtimeConfig << "asset_dir = Assets\n";
+        runtimeConfig << "cooked_dir = Cooked\n";
         runtimeConfig << "scene_dir = Scenes\n";
         runtimeConfig << "config_dir = Config\n";
         runtimeConfig << "window_width = " << project.buildProfile.windowWidth << "\n";
@@ -792,9 +907,11 @@ namespace
 
     std::vector<std::string> requiredPackageFiles = {
         "Game.exe",
+        "MiniEnginePlayer.exe",
         "Config/runtime.cfg",
         "Config/runtime_manifest.json",
         "Config/game.cfg",
+        "Cooked/cooked_assets.json",
         "Logs/package_report.txt"
     };
     for (const std::string& releaseFile : releaseMetadataFiles)

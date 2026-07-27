@@ -1,4 +1,4 @@
-﻿
+
 #include "Editor.h"
 #include <cfloat>
 #include <cctype>
@@ -28,8 +28,10 @@
 #include "../Engine/Components/AudioListenerComponent.h"
 #include "../Engine/Components/AudioSourceComponent.h"
 #include "../Engine/Components/AnimationComponent.h"
+#include "../Engine/Systems/AnimationSystem.h"
 #include "../Engine/Components/DialogueComponent.h"
 #include "../Engine/Components/EnvironmentComponent.h"
+#include "../Engine/Components/HierarchyComponent.h"
 #include "../Engine/Components/LightComponent.h"
 #include "../Engine/Components/MaterialComponent.h"
 #include "../Engine/Components/MeshComponent.h"
@@ -57,8 +59,10 @@
 #include "../Engine/InputSystem.h"
 #include "../Engine/Lighting/LightmapBaker.h"
 #include "../Engine/Scripting/ScriptComponent.h"
-#include "../Engine/Systems/UISystem.h"
+#include "../Engine/Scripting/VisualScriptRuntime.h"
+#include "RuntimeUI/UISystem.h"
 #include "../Engine/Systems/NavigationSystem.h"
+#include "../Engine/Systems/HierarchySystem.h"
 #include "Scripting/ScriptAPI.h"
 #include "../Engine/Renderer.h"
 
@@ -95,14 +99,10 @@ namespace
     constexpr const char* kSceneTemplateNames[] = { "Empty", "Main Menu", "Retro PSX Starter" };
     constexpr const char* kRuntimeUIArgTypeNames[] = { "None", "String", "Bool", "Int" };
     constexpr const char* kRuntimeUIButtonArgTypeNames[] = { "String", "Bool", "Int" };
-    const ImVec4 kMiniSuccessColor{ 0.35f, 0.88f, 0.48f, 1.0f };
-    const ImVec4 kMiniWarningColor{ 1.0f, 0.74f, 0.25f, 1.0f };
-    const ImVec4 kMiniErrorColor{ 1.0f, 0.38f, 0.38f, 1.0f };
-    const ImVec4 kMiniInfoColor{ 0.42f, 0.68f, 1.0f, 1.0f };
     constexpr const char* kLightTypeNames[] = { "Directional", "Point", "Spot", "Area", "Ambient" };
     constexpr const char* kLightModeNames[] = { "Realtime", "Baked", "Mixed" };
     constexpr const char* kShadowModeNames[] = { "None", "Hard", "Soft" };
-    constexpr const char* kBlendModeNames[] = { "Opaque", "Cutout", "Transparent", "Additive" };
+    constexpr const char* kBlendModeNames[] = { "Opaque", "Cutout", "Transparent", "Additive", "Overlay" };
     constexpr const char* kToneMappingModeNames[] = { "None", "Reinhard", "Filmic", "ACES" };
     constexpr const char* kScriptLogicModeNames[] = { "Lua", "Visual" };
 
@@ -182,8 +182,19 @@ namespace
                 return glm::vec3(object[key][0], object[key][1], object[key][2]);
             };
 
+        auto readVec2 = [](const nlohmann::json& object, const char* key, const glm::vec2& fallback)
+            {
+                if (!object.contains(key) || !object[key].is_array() || object[key].size() < 2)
+                {
+                    return fallback;
+                }
+                return glm::vec2(object[key][0], object[key][1]);
+            };
+
         material.albedo = readVec3(root, "albedo", material.albedo);
         material.tint = readVec3(root, "tint", material.tint);
+        material.tiling = readVec2(root, "tiling", material.tiling);
+        material.offset = readVec2(root, "offset", material.offset);
         material.albedoTexture = root.value("albedoTexture", material.albedoTexture);
         material.normalTexture = root.value("normalTexture", material.normalTexture);
         material.roughnessTexture = root.value("roughnessTexture", material.roughnessTexture);
@@ -200,6 +211,8 @@ namespace
         material.useHeightMap = !material.heightTexture.empty();
         material.roughness = root.value("roughness", material.roughness);
         material.metallic = root.value("metallic", material.metallic);
+        material.ambientOcclusion = root.value("ambientOcclusion", material.ambientOcclusion);
+        material.emissionStrength = root.value("emissionStrength", material.emissionStrength);
         material.opacity = root.value("opacity", material.opacity);
         material.blendMode = static_cast<MaterialBlendMode>(root.value("blendMode", static_cast<int>(material.blendMode)));
         material.twoSided = root.value("twoSided", material.twoSided);
@@ -1397,6 +1410,7 @@ bool Editor::LoadActiveProjectScene()
     entityMgr->Clear();
     compMgr->Clear();
     meta.Clear();
+    workspace.Clear();
     selectedEntity = {};
     renamingEntity = {};
 
@@ -2789,6 +2803,7 @@ void Editor::Draw()
 
 
     const auto& project = ProjectManager::GetActive();
+    RefreshProjectEditorPreferences();
     if (defaultLightProjectFile != project.projectFile)
     {
         defaultLightProjectFile = project.projectFile;
@@ -2870,6 +2885,16 @@ void Editor::Draw()
     if (allowGlobalShortcut && io.KeyCtrl && io.KeyShift && ImGui::IsKeyPressed(ImGuiKey_A))
     {
         RequestAddEntityModal();
+    }
+    if (allowGlobalShortcut && io.KeyCtrl && io.KeyShift && ImGui::IsKeyPressed(ImGuiKey_P))
+    {
+        showCommandPalette = true;
+    }
+    if (allowGlobalShortcut && io.KeyCtrl && io.KeyAlt && ImGui::IsKeyPressed(ImGuiKey_V))
+    {
+        showVisualScriptingWindow = true;
+        ApplyLayoutPreset(EditorLayoutPreset::VisualGraph);
+        visualGraphEditor.requestFocus = true;
     }
 
     static char newSceneNameBuffer[128] = "Main";
@@ -2961,8 +2986,35 @@ void Editor::Draw()
             ImGui::EndMenu();
         }
 
+        if (ImGui::BeginMenu("View"))
+        {
+            if (ImGui::BeginMenu("Layout Preset"))
+            {
+                for (const EditorLayoutSpec& spec : EditorLayout::Presets())
+                {
+                    const bool active = activeLayoutPreset == spec.preset;
+                    if (ImGui::MenuItem(spec.name.c_str(), nullptr, active))
+                    {
+                        ApplyLayoutPreset(spec.preset);
+                    }
+                }
+                ImGui::EndMenu();
+            }
+            if (ImGui::MenuItem("Reset Current Layout")) rebuildDockLayout = true;
+            ImGui::Separator();
+            ImGui::MenuItem("Editor Preferences", nullptr, &showEditorPreferences);
+            if (ImGui::MenuItem("Command Palette", "Ctrl+Shift+P")) showCommandPalette = true;
+            ImGui::EndMenu();
+        }
+
         if (ImGui::BeginMenu("Scripts"))
         {
+            if (ImGui::MenuItem("Visual Scripting", "Ctrl+Alt+V"))
+            {
+                showVisualScriptingWindow = true;
+                ApplyLayoutPreset(EditorLayoutPreset::VisualGraph);
+                visualGraphEditor.requestFocus = true;
+            }
             if (ImGui::MenuItem("New Script"))
             {
                 requestCreateScriptPopup = true;
@@ -2979,6 +3031,13 @@ void Editor::Draw()
             ImGui::Separator();
 
             ImGui::MenuItem("Script Errors", nullptr, &showScriptErrorsPanel);
+            if (ImGui::MenuItem("Generate Lua API Docs / Stubs") && scriptSystem != nullptr && ProjectManager::HasActiveProject())
+            {
+                const auto output = ProjectManager::GetActive().rootPath / "Generated" / "Lua";
+                const bool generated = scriptSystem->GenerateApiArtifacts(output / "MiniEngine-Lua-API.md", output / "MiniEngine.lua");
+                statusText = generated ? "Generated Lua API docs and language-server stub" : "Lua API generation failed";
+                statusTimer = 3.0f;
+            }
 
             ImGui::Separator();
 
@@ -2999,6 +3058,7 @@ void Editor::Draw()
 
         if (ImGui::BeginMenu("Tools"))
         {
+            if (ImGui::MenuItem("Render Profiles...")) showRenderProfilesPanel = true;
             if (ImGui::MenuItem("Machine Tuning..."))
             {
                 showMachineTuningPanel = true;
@@ -3217,6 +3277,10 @@ void Editor::Draw()
     {
         DrawPostProcessPanel();
     }
+    if (showRenderProfilesPanel)
+    {
+        DrawRenderProfilesPanel();
+    }
     if (showMachineTuningPanel)
     {
         DrawMachineTuningPanel();
@@ -3240,9 +3304,14 @@ void Editor::Draw()
 	DrawAssetsPanel();
     DrawImporterDiagnosticsPanel();
     DrawScriptEditor();
+    DrawVisualScriptingWindow();
+    DrawGraphDiagnosticsWindow();
     DrawCreateScriptPopup();
 	DrawConsoleWindow();
     DrawInputDebug(*inputSystem);
+    DrawEditorPreferences();
+    DrawCommandPalette();
+    DrawStatusBar();
 }
 
 void Editor::SanitizeSelection()
@@ -3255,6 +3324,10 @@ void Editor::SanitizeSelection()
     if (renamingEntity && !entityMgr->IsAlive(renamingEntity))
     {
         renamingEntity = {};
+    }
+    if (selectedEntity && entityMgr->IsAlive(selectedEntity) && !workspace.IsSelected(selectedEntity))
+    {
+        workspace.Select(selectedEntity, false);
     }
 }
 
@@ -3272,7 +3345,7 @@ void Editor::DrawAddEntityModal()
         return;
     }
 
-    DrawStatusPill("Create Scene Object", kMiniInfoColor);
+    DrawStatusPill("Create Scene Object", EditorTheme::Color(EditorColorRole::Info));
     ImGui::SameLine();
     ImGui::TextDisabled("Search, pick a category, or reuse a recent template.");
     ImGui::Separator();
@@ -3320,7 +3393,7 @@ void Editor::DrawAddEntityModal()
 
         ImGui::PushID(static_cast<int>(info.type));
         ImGui::BeginChild("TemplateCard", ImVec2(0.0f, 76.0f), true);
-        DrawStatusPill(info.label, kMiniInfoColor);
+        DrawStatusPill(info.label, EditorTheme::Color(EditorColorRole::Info));
         ImGui::SameLine();
         ImGui::TextDisabled("%s", info.category);
         ImGui::TextWrapped("%s", info.description);
@@ -3391,13 +3464,13 @@ void Editor::DrawEnvironmentPanel()
     const Entity environmentEntity = FindOrCreateEnvironmentEntity(false);
     if (!environmentEntity || !compMgr->HasComponent<EnvironmentComponent>(environmentEntity))
     {
-        DrawInfoBox("environment-missing", "Environment Unavailable", "The scene environment entity could not be created.", kMiniErrorColor);
+        DrawInfoBox("environment-missing", "Environment Unavailable", "The scene environment entity could not be created.", EditorTheme::Color(EditorColorRole::Error));
         ImGui::End();
         return;
     }
 
     auto& environment = compMgr->GetComponent<EnvironmentComponent>(environmentEntity);
-    DrawStatusPill("Scene Environment", kMiniInfoColor);
+    DrawStatusPill("Scene Environment", EditorTheme::Color(EditorColorRole::Info));
     ImGui::SameLine();
     if (ImGui::SmallButton("Select"))
     {
@@ -3447,6 +3520,19 @@ void Editor::DrawEnvironmentPanel()
         renderer->retroSettings.fogStart = environment.fogStart;
         renderer->retroSettings.fogEnd = environment.fogEnd;
         renderer->retroSettings.fogColor = environment.fogColor;
+        const auto& lighting = renderer->GetLightingFrame();
+        ImGui::SeparatorText("Realtime Lighting Budget");
+        ImGui::Text("Lights: %zu / %zu considered", lighting.lights.size(), lighting.considered);
+        ImGui::TextDisabled("Range culled %zu | frustum culled %zu | budget culled %zu | shadow slices %zu", lighting.culledByRange, lighting.culledByFrustum, lighting.culledByBudget, lighting.shadowAtlas.size());
+        if (lighting.shadowAtlasSize > 0) ImGui::TextDisabled("Shadow atlas: %dx%d (profile/device bounded)", lighting.shadowAtlasSize, lighting.shadowAtlasSize);
+        for (const auto& warning : lighting.warnings) DrawMutedWrapped(warning.c_str());
+        if (renderer->GetShadowAtlasTextureID() != 0 && ImGui::TreeNode("Shadow Atlas Preview"))
+        {
+            ImGui::Image((ImTextureID)(intptr_t)renderer->GetShadowAtlasTextureID(), ImVec2(192.0f, 192.0f), ImVec2(0, 1), ImVec2(1, 0));
+            for (const auto& slice : lighting.shadowAtlas)
+                ImGui::BulletText("Light %u cascade %d: %d,%d %dx%d%s", slice.light.id, slice.cascade, slice.x, slice.y, slice.size, slice.size, slice.cached ? " cache eligible" : "");
+            ImGui::TreePop();
+        }
     }
 
     ImGui::Separator();
@@ -3477,12 +3563,12 @@ void Editor::DrawPostProcessPanel()
 
     if (renderer == nullptr)
     {
-        DrawInfoBox("post-no-renderer", "Renderer Unavailable", "Post-process settings need an active renderer.", kMiniErrorColor);
+        DrawInfoBox("post-no-renderer", "Renderer Unavailable", "Post-process settings need an active renderer.", EditorTheme::Color(EditorColorRole::Error));
         ImGui::End();
         return;
     }
 
-    DrawStatusPill("Global Post Process", kMiniInfoColor);
+    DrawStatusPill("Global Post Process", EditorTheme::Color(EditorColorRole::Info));
     ImGui::Separator();
     ImGui::Checkbox("Enabled", &renderer->postProcessingEnabled);
     ImGui::DragFloat("Exposure", &renderer->exposure, 0.01f, 0.1f, 8.0f);
@@ -3491,7 +3577,9 @@ void Editor::DrawPostProcessPanel()
     ImGui::Checkbox("Vignette", &renderer->vignette);
     ImGui::DragFloat("Vignette Strength", &renderer->vignetteStrength, 0.01f, 0.0f, 1.5f);
     ImGui::DragFloat("Chromatic Aberration", &renderer->chromaticAberration, 0.001f, 0.0f, 0.03f);
-    DrawMutedWrapped("Bloom, LUTs, tonemapping variants, and depth of field are persisted on Post Process Volume entities. Bloom and DOF need a future multi-pass renderer step.");
+    DrawMutedWrapped("The ordered HDR chain resolves volume overrides, bloom, exposure, tone mapping, .cube LUT grading, lens effects, FXAA, and one final sRGB conversion. Low profiles skip bloom.");
+    const auto& activePost = renderer->GetResolvedPostProcess();
+    ImGui::TextDisabled("Active contributors: %zu | passes: %zu", activePost.contributors.size(), renderer->GetPostProcessPasses().size());
 
     ImGui::SeparatorText("Volumes");
     if (ImGui::Button("Add Global Volume", ImVec2(150.0f, 30.0f)))
@@ -3521,7 +3609,7 @@ void Editor::DrawPostProcessPanel()
         auto& post = compMgr->GetComponent<PostProcessVolumeComponent>(entity);
         ImGui::PushID(entity.id);
         ImGui::BeginChild("PostVolumeRow", ImVec2(0.0f, 58.0f), true);
-        DrawStatusPill(meta.GetName(entity).c_str(), post.isGlobal ? kMiniSuccessColor : kMiniInfoColor);
+        DrawStatusPill(meta.GetName(entity).c_str(), post.isGlobal ? EditorTheme::Color(EditorColorRole::Success) : EditorTheme::Color(EditorColorRole::Info));
         ImGui::SameLine();
         ImGui::TextDisabled(post.isGlobal ? "Global" : "Local");
         ImGui::TextDisabled("Priority %.1f  Weight %.2f  Exposure %.2f", post.priority, post.blendWeight, post.exposure);
@@ -3546,143 +3634,64 @@ void Editor::DrawPostProcessPanel()
 // scene view panel (center)
 void Editor::DrawSceneView()
 {
-    ImGuiIO& io = ImGui::GetIO();
-
     ImGui::Begin("Scene");
 
     if (renderer && camera && entityMgr && compMgr)
     {
         renderer->editorMode = true;
-        static const char* renderModeNames[] = { "Lit", "Unlit", "Reflections", "Wireframe", "Normals" };
+        static const char* renderModeNames[] = { "Lit", "Unlit", "Reflections", "Wireframe", "Normals", "Overdraw", "Vertex Density", "Texture Resolution", "Colour Bands" };
         int renderModeIndex = static_cast<int>(renderer->viewMode);
-        bool retroPreview = renderer->renderProfile == Renderer::RenderProfile::RetroPSX && renderer->retroSettings.enabled;
+        const bool retroPreview = renderer->GetActiveRenderProfile().pipeline == RenderPipelineFamily::RetroForward;
 
-        ImGui::BeginChild("SceneToolbar", ImVec2(0.0f, retroPreview ? 118.0f : 72.0f), true);
+        ImGui::BeginChild("SceneToolbar", ImVec2(0.0f, retroPreview ? 148.0f : 100.0f), true);
         ImGui::SetNextItemWidth(140.0f);
         if (ImGui::Combo("##SceneRenderMode", &renderModeIndex, renderModeNames, IM_ARRAYSIZE(renderModeNames)))
-        {
             renderer->viewMode = static_cast<Renderer::ViewMode>(renderModeIndex);
-        }
-        SameLineIfRoom(90.0f);
-        ImGui::Checkbox("Post FX", &renderer->postProcessingEnabled);
-        SameLineIfRoom(105.0f);
-        if (ImGui::Checkbox("Retro PSX", &retroPreview))
+        SameLineIfRoom(300.0f);
+        const auto& renderPresets = RenderProfileAsset::Presets();
+        int profileIndex = 0;
+        for (int i=0;i<static_cast<int>(renderPresets.size());++i) if(renderPresets[i].id==renderer->GetActiveRenderProfile().id) profileIndex=i;
+        ImGui::SetNextItemWidth(180.0f);
+        if (ImGui::BeginCombo("Profile", renderer->GetActiveRenderProfile().name.c_str()))
         {
-            renderer->retroSettings.enabled = retroPreview;
-            renderer->renderProfile = retroPreview
-                ? Renderer::RenderProfile::RetroPSX
-                : Renderer::RenderProfile::Modern;
+            for (int i=0;i<static_cast<int>(renderPresets.size());++i)
+                if (ImGui::Selectable(renderPresets[i].name.c_str(),profileIndex==i))
+                {
+                    std::string error; if(!renderer->ApplyRenderProfile(renderPresets[i],&error)) EditorConsole::Error("[RenderProfile] "+error);
+                }
+            ImGui::EndCombo();
         }
-        if (ImGui::IsItemHovered())
+        SameLineIfRoom(170.0f);
+        static const char* qualityNames[]={"Low","Balanced","High","Ultra"};
+        int qualityIndex=static_cast<int>(renderer->GetActiveRenderProfile().quality);
+        ImGui::SetNextItemWidth(110.0f);
+        if(ImGui::Combo("Quality",&qualityIndex,qualityNames,IM_ARRAYSIZE(qualityNames)))
         {
-            ImGui::SetTooltip("Stylized late-90s render profile preview.");
+            RenderProfileAsset layered=renderer->GetActiveRenderProfile();const char* budgetIds[]={"modern-low","modern-balanced","modern-high","modern-ultra"};
+            if(const auto* budget=RenderProfileAsset::FindPreset(budgetIds[qualityIndex])){layered.quality=static_cast<RenderQualityTier>(qualityIndex);layered.lightLimit=budget->lightLimit;layered.shadowCascades=budget->shadowCascades;layered.shadowResolution=budget->shadowResolution;layered.internalResolutionScale=budget->internalResolutionScale;layered.cost=budget->cost;std::string error;renderer->ApplyRenderProfile(layered,&error);}
         }
-        SameLineIfRoom(160.0f);
-        ImGui::SetNextItemWidth(70.0f);
-        ImGui::DragFloat("Exposure", &renderer->exposure, 0.01f, 0.1f, 4.0f);
-        SameLineIfRoom(135.0f);
-        if (ImGui::Button(lightingBake.running ? "Baking..." : "Bake Lighting", ImVec2(118.0f, 0.0f)) && !lightingBake.running)
-        {
-            StartLightingBake();
-        }
+        SameLineIfRoom(90.0f);ImGui::Checkbox("Post FX", &renderer->postProcessingEnabled);
+        SameLineIfRoom(150.0f);ImGui::SetNextItemWidth(70.0f);ImGui::DragFloat("Exposure", &renderer->exposure, 0.01f, 0.1f, 4.0f);
+        SameLineIfRoom(135.0f);if (ImGui::Button(lightingBake.running ? "Baking..." : "Bake Lighting", ImVec2(118.0f, 0.0f)) && !lightingBake.running) StartLightingBake();
 
         const ImGuiIO& frameIo = ImGui::GetIO();
         const float editorFrameMilliseconds = frameIo.Framerate > 0.0f ? 1000.0f / frameIo.Framerate : 0.0f;
         const auto& stats = renderer->GetStats();
         ImGui::Separator();
-        ImGui::TextDisabled(
-            "Frame %.2fms / %.0f FPS   Draws %u   Meshes %u/%u   Tris %u   Tex %u   Mat %u   Target %dx%d",
-            editorFrameMilliseconds,
-            frameIo.Framerate,
-            stats.drawCalls,
-            stats.visibleMeshCount,
-            stats.submittedMeshCount,
-            stats.triangleCount,
-            stats.textureBinds,
-            stats.materialSwitches,
-            stats.renderTargetWidth,
-            stats.renderTargetHeight);
-        if (stats.gpuTimingAvailable)
+        ImGui::TextDisabled("Frame %.2fms / %.0f FPS   Draws %u   Meshes %u/%u   Tris %u   Tex %u   Mat %u   Target %dx%d",
+            editorFrameMilliseconds,frameIo.Framerate,stats.drawCalls,stats.visibleMeshCount,stats.submittedMeshCount,stats.triangleCount,stats.textureBinds,stats.materialSwitches,stats.renderTargetWidth,stats.renderTargetHeight);
+        if (stats.gpuTimingAvailable){SameLineIfRoom(90.0f);ImGui::TextDisabled("GPU %.2fms", stats.gpuFrameTimeMs);}
+        const auto& extractedFrame = renderer->GetFrameSnapshot();
+        ImGui::TextDisabled("Extracted %u  Visible %u  State changes %u  Upload %.1f KiB  Cost %s",extractedFrame.extractedObjects,extractedFrame.visibleObjects,stats.stateChanges,static_cast<double>(stats.uploadBytes)/1024.0,renderer->GetActiveRenderProfile().cost.c_str());
+        if (ImGui::TreeNode("Renderer Foundation"))
         {
-            SameLineIfRoom(90.0f);
-            ImGui::TextDisabled("GPU %.2fms", stats.gpuFrameTimeMs);
-        }
-        const int liveGlObjects = stats.liveFramebuffers +
-            stats.liveRenderbuffers +
-            stats.liveTextures +
-            stats.liveVertexArrays +
-            stats.liveBuffers +
-            stats.liveQueries;
-        if (liveGlObjects > 0)
-        {
-            SameLineIfRoom(270.0f);
-            ImGui::TextDisabled(
-                "GL live FBO/RBO/Tex/VAO/VBO/Q %d/%d/%d/%d/%d/%d",
-                stats.liveFramebuffers,
-                stats.liveRenderbuffers,
-                stats.liveTextures,
-                stats.liveVertexArrays,
-                stats.liveBuffers,
-                stats.liveQueries);
+            const std::string capabilityReport=renderer->GetCapabilities().Report();ImGui::TextWrapped("%s",capabilityReport.c_str());for(const auto& fallback:renderer->GetCapabilities().fallbacks)ImGui::BulletText("Fallback: %s",fallback.c_str());
+            ImGui::TextDisabled("Active render passes:");for(const auto& passName:renderer->GetRenderGraph().ActivePassNames())ImGui::BulletText("%s",passName.c_str());ImGui::TreePop();
         }
         if (retroPreview)
         {
-            ImGui::Separator();
-            DrawStatusPill("Retro", kMiniInfoColor);
-            SameLineIfRoom(88.0f);
-            ImGui::TextDisabled("%dx%d", renderer->retroSettings.internalWidth, renderer->retroSettings.internalHeight);
-
-            static const char* retroResolutionNames[] = { "320x240", "426x240", "640x360", "640x480" };
-            static const int retroResolutionValues[][2] =
-            {
-                { 320, 240 },
-                { 426, 240 },
-                { 640, 360 },
-                { 640, 480 }
-            };
-            int retroResolutionIndex = 0;
-            for (int i = 0; i < IM_ARRAYSIZE(retroResolutionValues); ++i)
-            {
-                if (renderer->retroSettings.internalWidth == retroResolutionValues[i][0] &&
-                    renderer->retroSettings.internalHeight == retroResolutionValues[i][1])
-                {
-                    retroResolutionIndex = i;
-                    break;
-                }
-            }
-
-            ImGui::SetNextItemWidth(110.0f);
-            if (ImGui::Combo("Internal", &retroResolutionIndex, retroResolutionNames, IM_ARRAYSIZE(retroResolutionNames)))
-            {
-                renderer->retroSettings.internalWidth = retroResolutionValues[retroResolutionIndex][0];
-                renderer->retroSettings.internalHeight = retroResolutionValues[retroResolutionIndex][1];
-            }
-            SameLineIfRoom(150.0f);
-            ImGui::SetNextItemWidth(90.0f);
-            ImGui::DragInt("Color Levels", &renderer->retroSettings.colorLevels, 1.0f, 2, 256);
-            SameLineIfRoom(70.0f);
-            ImGui::Checkbox("Dither", &renderer->retroSettings.orderedDithering);
-            SameLineIfRoom(80.0f);
-            ImGui::Checkbox("Nearest", &renderer->retroSettings.nearestTextureFiltering);
-            SameLineIfRoom(55.0f);
-            ImGui::Checkbox("Fog", &renderer->retroSettings.distanceFog);
-            if (renderer->retroSettings.distanceFog)
-            {
-                SameLineIfRoom(130.0f);
-                ImGui::SetNextItemWidth(80.0f);
-                ImGui::DragFloat("Fog Start", &renderer->retroSettings.fogStart, 0.25f, 0.0f, renderer->retroSettings.fogEnd);
-                SameLineIfRoom(120.0f);
-                ImGui::SetNextItemWidth(80.0f);
-                ImGui::DragFloat("Fog End", &renderer->retroSettings.fogEnd, 0.25f, renderer->retroSettings.fogStart + 0.1f, 500.0f);
-            }
-            SameLineIfRoom(60.0f);
-            ImGui::Checkbox("Snap", &renderer->retroSettings.vertexSnapping);
-            if (renderer->retroSettings.vertexSnapping)
-            {
-                SameLineIfRoom(150.0f);
-                ImGui::SetNextItemWidth(80.0f);
-                ImGui::DragFloat("Snap Strength", &renderer->retroSettings.vertexSnapStrength, 0.05f, 0.05f, 8.0f);
-            }
+            ImGui::Separator();DrawStatusPill(renderer->GetActiveRenderProfile().name.c_str(),EditorTheme::Color(EditorColorRole::Info));ImGui::SameLine();ImGui::TextDisabled("%dx%d -> %s | texture budget %d",renderer->retroSettings.internalWidth,renderer->retroSettings.internalHeight,renderer->retroSettings.upscaleMode==1?"Integer nearest":"Aspect/stretch",renderer->retroSettings.textureResolutionLimit);
+            ImGui::Checkbox("Vertex Snap",&renderer->retroSettings.vertexSnapping);ImGui::SameLine();ImGui::Checkbox("Quantize",&renderer->retroSettings.colorBanding);ImGui::SameLine();ImGui::Checkbox("Dither",&renderer->retroSettings.orderedDithering);ImGui::SameLine();ImGui::Checkbox("Fog",&renderer->retroSettings.distanceFog);ImGui::SameLine();ImGui::Checkbox("Affine Warp (Experimental)",&renderer->retroSettings.affineTextureWarping);
         }
         ImGui::EndChild();
 
@@ -3915,7 +3924,6 @@ void Editor::DrawSceneView()
 //Hierarchy Panel (left)
 void Editor::DrawHierarchy()
 {
-    ImGuiIO& io = ImGui::GetIO();
 
     
 
@@ -3929,6 +3937,8 @@ void Editor::DrawHierarchy()
 
     ImGui::TextDisabled("Entities");
     ImGui::Separator();
+    ImGui::InputTextWithHint("##HierarchySearch", "Search names or tags...", hierarchySearch, IM_ARRAYSIZE(hierarchySearch));
+    ImGui::TextDisabled("Ctrl-click selects multiple. Drag entities to reparent; invalid cycles are rejected.");
 
     if (ImGui::Button("+ Add Entity", ImVec2(-1, 0)))
     {
@@ -3946,8 +3956,31 @@ void Editor::DrawHierarchy()
             ? meta.names[e.id]
             : meta.names[e.id] = "Entity " + std::to_string(e.id);
 
-        bool selected = (e.id == selectedEntity.id);
+        const auto* presentationView = workspace.FindPresentation(e);
+        const std::string hierarchyQuery = EditorToLowerCopy(hierarchySearch);
+        std::string searchable = EditorToLowerCopy(name);
+        if (presentationView != nullptr)
+        {
+            for (const auto& tag : presentationView->tags) searchable += " " + EditorToLowerCopy(tag);
+        }
+        if (!hierarchyQuery.empty() && searchable.find(hierarchyQuery) == std::string::npos) continue;
+
+        auto& presentation = workspace.Presentation(e);
+        bool selected = workspace.IsSelected(e);
         bool openForRename = (renamingEntity.id == e.id);
+
+        ImGui::PushID(static_cast<int>(e.id));
+        if (ImGui::SmallButton(presentation.visible ? EditorTheme::Icon("visible") : EditorTheme::Icon("hidden")))
+            presentation.visible = !presentation.visible;
+        ImGui::SameLine();
+        if (ImGui::SmallButton(presentation.locked ? EditorTheme::Icon("locked") : " "))
+            presentation.locked = !presentation.locked;
+        ImGui::SameLine();
+        if (presentation.parent)
+        {
+            ImGui::TextDisabled("%s", EditorTheme::Icon("prefab"));
+            ImGui::SameLine();
+        }
 
         // Inline rename mode
         if (openForRename)
@@ -3985,12 +4018,32 @@ void Editor::DrawHierarchy()
         }
         else
         {
-            if (ImGui::Selectable(name.c_str(), selected))
-                selectedEntity = e;
+            if (ImGui::Selectable(name.c_str(), selected, presentation.locked ? ImGuiSelectableFlags_Disabled : 0))
+            {
+                workspace.Select(e, ImGui::GetIO().KeyCtrl);
+                selectedEntity = workspace.Selection().empty() ? Entity{} : workspace.Selection().back();
+            }
+            if (ImGui::BeginDragDropSource(ImGuiDragDropFlags_SourceAllowNullID))
+            {
+                ImGui::SetDragDropPayload("MINIENGINE_ENTITY", &e, sizeof(e));
+                ImGui::Text("Reparent %s", name.c_str());
+                ImGui::EndDragDropSource();
+            }
+            if (ImGui::BeginDragDropTarget())
+            {
+                if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload("MINIENGINE_ENTITY"))
+                {
+                    const Entity child = *static_cast<const Entity*>(payload->Data);
+                    if (workspace.Reparent(child, e))
+                        CommitSceneEdit("Reparent entity");
+                    else
+                        EditorConsole::Warn("[Hierarchy] Reparent rejected because it would create a cycle.");
+                }
+                ImGui::EndDragDropTarget();
+            }
         }
 
-        
-        if (ImGui::BeginPopupContextItem(std::to_string(e.id).c_str()))
+        if (ImGui::BeginPopupContextItem("EntityContext"))
         {
             if (ImGui::MenuItem("Rename"))
                 renamingEntity = e;
@@ -4011,13 +4064,14 @@ void Editor::DrawHierarchy()
                 entityMgr->DestroyEntity(e);
                 meta.Remove(e);
                 if (selectedEntity.id == e.id) selectedEntity = {};
+                workspace.Remove(e);
                 CommitSceneEdit("Delete entity");
             }
 
             ImGui::EndPopup();
         }
+        ImGui::PopID();
     }
-
 
     ImGui::End();
 }
@@ -4030,14 +4084,14 @@ void Editor::DrawDetails()
     // ---------------- Safety gates ----------------
     if (!entityMgr || !compMgr)
     {
-        DrawInfoBox("details-no-ecs", "Details Unavailable", "Entity or component data is unavailable for this frame.", kMiniErrorColor);
+        DrawInfoBox("details-no-ecs", "Details Unavailable", "Entity or component data is unavailable for this frame.", EditorTheme::Color(EditorColorRole::Error));
         ImGui::End();
         return;
     }
 
     if (!entityMgr->IsAlive(selectedEntity))
     {
-        DrawInfoBox("details-empty", "No Entity Selected", "Select an entity from Hierarchy, or create a new scene object to start editing components.", kMiniInfoColor);
+        DrawInfoBox("details-empty", "No Entity Selected", "Select an entity from Hierarchy, or create a new scene object to start editing components.", EditorTheme::Color(EditorColorRole::Info));
         if (ImGui::Button("Add Entity", ImVec2(130.0f, 30.0f)))
         {
             RequestAddEntityModal();
@@ -4105,7 +4159,7 @@ void Editor::DrawDetails()
 
     ImGui::PushStyleColor(ImGuiCol_ChildBg, ImGui::GetStyleColorVec4(ImGuiCol_FrameBg));
     ImGui::BeginChild("DetailsEntitySummary", ImVec2(0.0f, 168.0f), true);
-    DrawStatusPill(selectedName.c_str(), kMiniInfoColor);
+    DrawStatusPill(selectedName.c_str(), EditorTheme::Color(EditorColorRole::Info));
     ImGui::SameLine();
     ImGui::TextDisabled("ID %u", selectedEntity.id);
     ImGui::Separator();
@@ -4171,6 +4225,42 @@ void Editor::DrawDetails()
         ImGui::DragFloat3("Position", &transform.position.x, 0.1f);
         ImGui::DragFloat3("Rotation", &transform.rotation.x, 0.1f);
         ImGui::DragFloat3("Scale", &transform.scale.x, 0.1f, 0.01f, 10.0f);
+    }
+
+    bool hasHierarchy = compMgr->HasComponent<HierarchyComponent>(selectedEntity);
+    if (ImGui::Checkbox("Hierarchy", &hasHierarchy))
+    {
+        if (hasHierarchy) compMgr->AddComponent(selectedEntity, HierarchyComponent{});
+        else
+        {
+            for (EntityID id = 0; id < entityMgr->GetMaxEntities(); ++id)
+            {
+                const Entity child = entityMgr->GetEntity(id);
+                if (entityMgr->IsAlive(child) && compMgr->HasComponent<HierarchyComponent>(child) &&
+                    compMgr->GetComponent<HierarchyComponent>(child).parent == selectedEntity)
+                    compMgr->GetComponent<HierarchyComponent>(child).parent = {};
+            }
+            RemoveComponentIfPresent<HierarchyComponent>(*compMgr, selectedEntity);
+        }
+    }
+    if (hasHierarchy && compMgr->HasComponent<HierarchyComponent>(selectedEntity))
+    {
+        auto& hierarchy = compMgr->GetComponent<HierarchyComponent>(selectedEntity);
+        ImGui::Checkbox("Active Self", &hierarchy.activeSelf);
+        ImGui::TextDisabled("Active in hierarchy: %s", hierarchy.activeInHierarchy ? "yes" : "no");
+        const std::string parentName = hierarchy.parent && entityMgr->IsAlive(hierarchy.parent) ? meta.GetName(hierarchy.parent) : "<root>";
+        if (ImGui::BeginCombo("Parent", parentName.c_str()))
+        {
+            if (ImGui::Selectable("<root>", !hierarchy.parent)) HierarchySystem::SetParent(*entityMgr, *compMgr, selectedEntity, {});
+            for (EntityID id = 0; id < entityMgr->GetMaxEntities(); ++id)
+            {
+                const Entity candidate = entityMgr->GetEntity(id);
+                if (!entityMgr->IsAlive(candidate) || candidate == selectedEntity || !HierarchySystem::CanSetParent(*entityMgr, *compMgr, selectedEntity, candidate)) continue;
+                if (ImGui::Selectable(meta.GetName(candidate).c_str(), candidate == hierarchy.parent))
+                    HierarchySystem::SetParent(*entityMgr, *compMgr, selectedEntity, candidate);
+            }
+            ImGui::EndCombo();
+        }
     }
 
     bool hasTag =
@@ -4412,7 +4502,7 @@ void Editor::DrawDetails()
                     }
                     if (enabled && path.empty())
                     {
-                        DrawStatusPill("Missing texture path.", kMiniWarningColor);
+                        DrawStatusPill("Missing texture path.", EditorTheme::Color(EditorColorRole::Warning));
                     }
                     ImGui::PopID();
                 };
@@ -4423,11 +4513,7 @@ void Editor::DrawDetails()
             drawTextureSlot("Metallic Map", material.metallicTexture, material.useMetallicMap);
             drawTextureSlot("Ambient Occlusion Map", material.ambientOcclusionTexture, material.useAmbientOcclusionMap);
             drawTextureSlot("Emission Map", material.emissionTexture, material.useEmissionMap);
-            drawTextureSlot("Height / Displacement Map", material.heightTexture, material.useHeightMap);
-
-            ImGui::SeparatorText("Legacy Specular");
-            ImGui::SliderFloat("Specular", &material.specular, 0.0f, 1.0f);
-            ImGui::SliderFloat("Shininess", &material.shininess, 1.0f, 128.0f);
+            DrawMutedWrapped("Height/parallax mapping is intentionally hidden for RC until a validated implementation is available.");
 
             if (ImGui::Button("Save Material Asset", ImVec2(170.0f, 30.0f)))
             {
@@ -4450,9 +4536,12 @@ void Editor::DrawDetails()
                     { "metallicTexture", material.metallicTexture },
                     { "ambientOcclusionTexture", material.ambientOcclusionTexture },
                     { "emissionTexture", material.emissionTexture },
-                    { "heightTexture", material.heightTexture },
                     { "roughness", material.roughness },
                     { "metallic", material.metallic },
+                    { "ambientOcclusion", material.ambientOcclusion },
+                    { "emissionStrength", material.emissionStrength },
+                    { "tiling", { material.tiling.x, material.tiling.y } },
+                    { "offset", { material.offset.x, material.offset.y } },
                     { "opacity", material.opacity },
                     { "blendMode", static_cast<int>(material.blendMode) },
                     { "twoSided", material.twoSided }
@@ -4540,12 +4629,14 @@ void Editor::DrawDetails()
         }
         if (light.type == LightType::Spot)
         {
-            ImGui::DragFloat("Spot Angle", &light.spotAngle, 0.5f, 1.0f, 179.0f);
+            ImGui::DragFloat("Spot Inner Angle", &light.spotInnerAngle, 0.5f, 0.1f, std::max(light.spotAngle - 0.1f, 0.1f));
+            ImGui::DragFloat("Spot Outer Angle", &light.spotAngle, 0.5f, light.spotInnerAngle + 0.1f, 179.0f);
         }
         if (light.type == LightType::Area)
         {
             ImGui::DragFloat("Area Width", &light.areaWidth, 0.05f, 0.01f, 100.0f);
             ImGui::DragFloat("Area Height", &light.areaHeight, 0.05f, 0.01f, 100.0f);
+            ImGui::TextDisabled("Area lights use the documented point-area approximation in this RC.");
         }
         int shadowMode = static_cast<int>(light.shadowMode);
         if (ImGui::Combo("Shadows", &shadowMode, kShadowModeNames, IM_ARRAYSIZE(kShadowModeNames)))
@@ -4554,6 +4645,14 @@ void Editor::DrawDetails()
             light.castShadows = light.shadowMode != ShadowMode::None;
         }
         ImGui::Checkbox("Cast Shadows", &light.castShadows);
+        if (light.castShadows)
+        {
+            ImGui::DragFloat("Shadow Bias", &light.shadowBias, 0.0001f, 0.0f, 0.05f, "%.4f");
+            ImGui::DragFloat("Shadow Normal Bias", &light.shadowNormalBias, 0.001f, 0.0f, 0.25f, "%.3f");
+            ImGui::DragInt("Shadow Resolution", &light.shadowResolution, 64.0f, 64, 8192);
+            ImGui::Checkbox("Static Shadow Cache", &light.staticShadowCache);
+            if (light.type == LightType::Point) ImGui::TextDisabled("Point shadows are disabled on the baseline RC path.");
+        }
         ImGui::SeparatorText("Baked Lighting");
         ImGui::Checkbox("Include In Bake", &light.includeInBake);
         ImGui::DragInt("Lightmap Size", &light.lightmapSize, 16.0f, 64, 4096);
@@ -4624,14 +4723,33 @@ void Editor::DrawDetails()
         ImGui::DragFloat("Priority", &post.priority, 0.1f, -100.0f, 100.0f);
         ImGui::DragFloat("Blend Distance", &post.blendDistance, 0.1f, 0.0f, 1000.0f);
         ImGui::SliderFloat("Blend Weight", &post.blendWeight, 0.0f, 1.0f);
+        auto overrideControl = [&](const char* label, const PostProcessOverride flag)
+        {
+            bool active = (post.overrides & static_cast<unsigned int>(flag)) != 0u;
+            if (ImGui::Checkbox(label, &active))
+            {
+                if (active) post.overrides |= static_cast<unsigned int>(flag);
+                else post.overrides &= ~static_cast<unsigned int>(flag);
+            }
+            return active;
+        };
+        overrideControl("Override Bloom", PostProcessOverride::Bloom);
         ImGui::Checkbox("Bloom", &post.bloom);
         ImGui::SliderFloat("Bloom Intensity", &post.bloomIntensity, 0.0f, 10.0f);
+        ImGui::DragFloat("Bloom Threshold", &post.bloomThreshold, 0.02f, 0.0f, 20.0f);
+        ImGui::SliderFloat("Bloom Soft Knee", &post.bloomSoftKnee, 0.0f, 1.0f);
+        overrideControl("Override Exposure", PostProcessOverride::Exposure);
         ImGui::DragFloat("Post Exposure", &post.exposure, 0.01f, 0.1f, 8.0f);
+        overrideControl("Override Contrast", PostProcessOverride::Contrast);
         ImGui::DragFloat("Contrast", &post.contrast, 0.01f, 0.0f, 3.0f);
+        overrideControl("Override Saturation", PostProcessOverride::Saturation);
         ImGui::DragFloat("Saturation", &post.saturation, 0.01f, 0.0f, 3.0f);
+        overrideControl("Override Vignette", PostProcessOverride::Vignette);
         ImGui::Checkbox("Vignette##PostVolume", &post.vignette);
         ImGui::DragFloat("Vignette Strength##PostVolume", &post.vignetteStrength, 0.01f, 0.0f, 1.5f);
+        overrideControl("Override Chromatic Aberration", PostProcessOverride::ChromaticAberration);
         ImGui::DragFloat("Chromatic Aberration##PostVolume", &post.chromaticAberration, 0.001f, 0.0f, 0.03f);
+        overrideControl("Override LUT", PostProcessOverride::Lut);
         ImGui::Checkbox("Color Grading", &post.colorGrading);
         char lutPathBuffer[260] = {};
         strncpy_s(lutPathBuffer, post.lutPath.c_str(), sizeof(lutPathBuffer) - 1);
@@ -4650,14 +4768,15 @@ void Editor::DrawDetails()
             ImGui::EndDragDropTarget();
         }
         ImGui::SliderFloat("LUT Intensity", &post.lutIntensity, 0.0f, 1.0f);
+        overrideControl("Override Tone Mapping", PostProcessOverride::ToneMapping);
         int toneMapping = static_cast<int>(post.toneMapping);
         if (ImGui::Combo("Tonemapping", &toneMapping, kToneMappingModeNames, IM_ARRAYSIZE(kToneMappingModeNames)))
         {
             post.toneMapping = static_cast<ToneMappingMode>(toneMapping);
         }
-        ImGui::Checkbox("Depth of Field", &post.depthOfField);
-        ImGui::DragFloat("Focal Distance", &post.focalDistance, 0.1f, 0.1f, 1000.0f);
-        ImGui::DragFloat("Aperture", &post.aperture, 0.05f, 0.1f, 32.0f);
+        overrideControl("Override FXAA", PostProcessOverride::Fxaa);
+        ImGui::Checkbox("FXAA", &post.fxaa);
+        ImGui::TextDisabled("Depth of field is intentionally hidden until a depth-aware high-tier implementation is ready.");
     }
 
     bool hasParticleEffect = compMgr->HasComponent<ParticleEffectComponent>(selectedEntity);
@@ -4840,6 +4959,18 @@ void Editor::DrawDetails()
         // --------------------------------------------------------
         // MANUAL OVERRIDES
         // --------------------------------------------------------
+        static const char* colliderShapeNames[] = { "Box", "Sphere", "Capsule" };
+        static const char* bodyTypeNames[] = { "Static", "Dynamic", "Kinematic" };
+        int colliderShape = static_cast<int>(collider.shape);
+        int bodyType = collider.isStatic ? static_cast<int>(PhysicsBodyType::Static) : static_cast<int>(collider.bodyType);
+        if (ImGui::Combo("Shape", &colliderShape, colliderShapeNames, IM_ARRAYSIZE(colliderShapeNames))) collider.shape = static_cast<ColliderShape>(colliderShape);
+        if (ImGui::Combo("Body Type", &bodyType, bodyTypeNames, IM_ARRAYSIZE(bodyTypeNames)))
+        {
+            collider.bodyType = static_cast<PhysicsBodyType>(bodyType);
+            collider.isStatic = collider.bodyType == PhysicsBodyType::Static;
+        }
+        if (collider.shape != ColliderShape::Box) ImGui::DragFloat("Shape Radius", &collider.radius, 0.01f, 0.01f, 1000.0f);
+        if (collider.shape == ColliderShape::Capsule) ImGui::DragFloat("Capsule Half Height", &collider.capsuleHalfHeight, 0.01f, 0.0f, 1000.0f);
         ImGui::DragFloat3(
             "Half Extents",
             &collider.halfExtents.x,
@@ -4848,7 +4979,7 @@ void Editor::DrawDetails()
             1000.0f
         );
 
-        ImGui::Checkbox("Static", &collider.isStatic);
+        if (ImGui::Checkbox("Legacy Static", &collider.isStatic) && collider.isStatic) collider.bodyType = PhysicsBodyType::Static;
         static const char* collisionModeNames[] = { "None", "Blocking", "Trigger" };
         int collisionMode = static_cast<int>(collider.mode);
         if (ImGui::Combo("Collision Mode", &collisionMode, collisionModeNames, IM_ARRAYSIZE(collisionModeNames)))
@@ -4884,7 +5015,9 @@ void Editor::DrawDetails()
             compMgr->GetComponent<ScriptComponent>(selectedEntity);
 
         ImGui::SeparatorText("Script");
-        ImGui::Checkbox("Enabled", &sc.Enabled);
+        bool scriptEnabled = sc.Enabled;
+        if (ImGui::Checkbox("Enabled", &scriptEnabled) && scriptSystem != nullptr)
+            scriptSystem->SetScriptEnabled(selectedEntity, sc, scriptEnabled);
         int logicMode = static_cast<int>(sc.LogicMode);
         if (ImGui::Combo("Logic Mode", &logicMode, kScriptLogicModeNames, IM_ARRAYSIZE(kScriptLogicModeNames)))
         {
@@ -4894,16 +5027,29 @@ void Editor::DrawDetails()
             sc.LastErrorFunction.clear();
             sc.LastErrorLine = -1;
         }
+        int packageMode = static_cast<int>(sc.PackageMode);
+        if (ImGui::Combo("Package Lua", &packageMode, "Source + symbols\0Bytecode + symbols\0"))
+            sc.PackageMode = static_cast<ScriptPackageMode>(packageMode);
+        ImGui::Checkbox("Preserve State On Reload", &sc.PreserveStateOnReload);
+        ImGui::SeparatorText("Lifecycle");
+        ImGui::Checkbox("OnCreate", &sc.UseOnCreate); ImGui::SameLine();
+        ImGui::Checkbox("OnEnable", &sc.UseOnEnable); ImGui::SameLine();
         ImGui::Checkbox("OnStart", &sc.UseOnStart);
-        ImGui::SameLine();
-        ImGui::Checkbox("OnUpdate", &sc.UseOnUpdate);
-        ImGui::SameLine();
-        ImGui::Checkbox("OnInput", &sc.UseOnInput);
-        ImGui::Checkbox("OnCollision", &sc.UseOnCollision);
-        ImGui::SameLine();
-        ImGui::Checkbox("OnTrigger", &sc.UseOnTrigger);
-        ImGui::SameLine();
+        ImGui::Checkbox("OnUpdate", &sc.UseOnUpdate); ImGui::SameLine();
+        ImGui::Checkbox("OnFixedUpdate", &sc.UseOnFixedUpdate); ImGui::SameLine();
+        ImGui::Checkbox("OnDisable", &sc.UseOnDisable);
+        ImGui::Checkbox("OnDestroy", &sc.UseOnDestroy); ImGui::SameLine();
+        ImGui::Checkbox("OnInput", &sc.UseOnInput); ImGui::SameLine();
+        ImGui::Checkbox("OnEvent", &sc.UseOnEvent);
+        ImGui::Checkbox("OnCollision", &sc.UseOnCollision); ImGui::SameLine();
+        ImGui::Checkbox("OnTrigger", &sc.UseOnTrigger); ImGui::SameLine();
         ImGui::Checkbox("OnSceneLoaded", &sc.UseOnSceneLoaded);
+        if (scriptSystem != nullptr && !sc.ScriptPath.empty())
+        {
+            static bool breakOnUpdate = false;
+            if (ImGui::Checkbox("Breakpoint: OnUpdate (beta)", &breakOnUpdate))
+                scriptSystem->SetBreakpoint(sc.ScriptPath, "OnUpdate", breakOnUpdate);
+        }
 
         if (sc.LogicMode == ScriptLogicMode::Visual)
         {
@@ -4930,25 +5076,27 @@ void Editor::DrawDetails()
                 const auto graphDir = ProjectManager::GetActive().rootPath / "Assets" / "Scripts" / "Visual";
                 std::error_code ec;
                 std::filesystem::create_directories(graphDir, ec);
-                const auto graphPath = graphDir / (fileStem + ".visual.json");
+                const auto graphPath = graphDir / (fileStem + ".visualgraph");
                 nlohmann::json graph = {
-                    { "format", "MiniEngineVisualScript" },
-                    { "version", 1 },
-                    { "events", {
-                        { "OnStart", nlohmann::json::array({
-                            {
-                                { "type", "Log" },
-                                { "message", "Visual script started" }
-                            }
-                        }) },
-                        { "OnUpdate", nlohmann::json::array() },
-                        { "OnSceneLoaded", nlohmann::json::array({
-                            {
-                                { "type", "Log" },
-                                { "message", "Scene loaded for visual script" }
-                            }
-                        }) }
-                    } }
+                    { "format", "MiniEngineVisualGraph" }, { "version", 2 },
+                    { "guid", "graph-" + fileStem }, { "kind", "EntityBehaviour" },
+                    { "variables", nlohmann::json::array() }, { "dependencies", nlohmann::json::array() },
+                    { "nodes", nlohmann::json::array({
+                        { { "guid", "event-start" }, { "type", "Event.Start" }, { "next", "log-start" },
+                          { "editor", { { "position", { 40, 80 } }, { "size", { 180, 80 } }, { "collapsed", false } } } },
+                        { { "guid", "log-start" }, { "type", "Debug.Log" },
+                          { "inputs", { { "message", "Visual graph started" } } },
+                          { "editor", { { "position", { 280, 80 } }, { "size", { 200, 90 } }, { "collapsed", false } } } },
+                        { { "guid", "event-update" }, { "type", "Event.Update" },
+                          { "editor", { { "position", { 40, 220 } }, { "size", { 180, 80 } }, { "collapsed", false } } } }
+                    }) },
+                    { "links", nlohmann::json::array({
+                        { { "guid", "link-start-log" }, { "kind", "Exec" },
+                          { "fromNode", "event-start" }, { "fromPin", "Then" },
+                          { "toNode", "log-start" }, { "toPin", "Exec" } }
+                    }) },
+                    { "comments", nlohmann::json::array() },
+                    { "compileSettings", { { "instructionBudget", 10000 }, { "debugSourceMap", true } } }
                 };
                 std::ofstream file(graphPath);
                 if (file.is_open())
@@ -4957,8 +5105,17 @@ void Editor::DrawDetails()
                     sc.VisualGraphPath = ProjectContext::ToProjectRelativeString(graphPath);
                     sc.HasError = false;
                     sc.LastError.clear();
+                    VisualScriptRuntime::Invalidate(sc.VisualGraphPath);
+                    const nlohmann::json metadata = {
+                        { "version", 2 }, { "guid", "asset-graph-" + fileStem },
+                        { "type", "VisualGraph" }, { "importerVersion", 1 },
+                        { "dependencies", nlohmann::json::array() }
+                    };
+                    std::ofstream metadataFile(graphPath.string() + ".meta");
+                    if (metadataFile.is_open()) metadataFile << metadata.dump(2) << '\n';
                     RefreshAssetDatabase();
-                    EditorConsole::Log("[VisualScript] Created starter graph: " + sc.VisualGraphPath);
+                    OpenVisualGraph(sc.VisualGraphPath);
+                    EditorConsole::Log("[VisualScript] Created version 2 graph: " + sc.VisualGraphPath);
                 }
                 else
                 {
@@ -4966,42 +5123,58 @@ void Editor::DrawDetails()
                 }
             }
             ImGui::SameLine();
-            if (ImGui::Button("Add Move Up Action", ImVec2(150.0f, 0.0f)) && !sc.VisualGraphPath.empty())
+            if (ImGui::Button("Open Visual Scripting", ImVec2(165.0f, 0.0f)) && !sc.VisualGraphPath.empty())
             {
-                const auto graphPath = ProjectContext::ResolveAssetPath(sc.VisualGraphPath);
-                std::ifstream in(graphPath);
-                nlohmann::json graph = nlohmann::json::object();
-                if (in.is_open())
+                OpenVisualGraph(sc.VisualGraphPath);
+            }
+            if (ImGui::Button("Compile Graph", ImVec2(130.0f, 0.0f)) && !sc.VisualGraphPath.empty())
+            {
+                VisualScriptRuntime::Invalidate(sc.VisualGraphPath);
+                std::string compileError;
+                if (VisualScriptRuntime::ValidateGraph(sc.VisualGraphPath, compileError))
+                    EditorConsole::Log("[VisualScript] Compile passed: " + sc.VisualGraphPath);
+                else
+                    EditorConsole::Error("[VisualScript] " + compileError);
+            }
+            if (!sc.VisualGraphPath.empty())
+            {
+                const auto& diagnostics = VisualScriptRuntime::Diagnostics(sc.VisualGraphPath);
+                int errors = 0, warnings = 0;
+                for (const auto& diagnostic : diagnostics)
+                    diagnostic.severity == VisualDiagnosticSeverity::Error ? ++errors : ++warnings;
+                ImGui::TextDisabled("Compiler: %d error(s), %d warning(s) | Cached graphs: %d",
+                    errors, warnings, static_cast<int>(VisualScriptRuntime::CachedGraphCount()));
+                for (const auto& diagnostic : diagnostics)
                 {
-                    graph = nlohmann::json::parse(in, nullptr, false);
+                    const ImVec4 color = diagnostic.severity == VisualDiagnosticSeverity::Error
+                        ? EditorTheme::Color(EditorColorRole::Error) : EditorTheme::Color(EditorColorRole::Warning);
+                    ImGui::TextColored(color, "%s [%s] node=%s", diagnostic.message.c_str(),
+                        diagnostic.code.c_str(), diagnostic.nodeGuid.c_str());
                 }
-                if (!graph.is_object())
+                static int paletteIndex = 0;
+                const auto& palette = VisualNodeRegistry::Definitions();
+                if (!palette.empty())
                 {
-                    graph = nlohmann::json::object();
+                    paletteIndex = std::clamp(paletteIndex, 0, static_cast<int>(palette.size()) - 1);
+                    if (ImGui::BeginCombo("Node Palette", palette[paletteIndex].stableTypeId.c_str()))
+                    {
+                        for (int index = 0; index < static_cast<int>(palette.size()); ++index)
+                            if (ImGui::Selectable((palette[index].category + " / " + palette[index].stableTypeId).c_str(), paletteIndex == index))
+                                paletteIndex = index;
+                        ImGui::EndCombo();
+                    }
                 }
-                graph["format"] = "MiniEngineVisualScript";
-                graph["version"] = 1;
-                if (!graph.contains("events") || !graph["events"].is_object())
+                const auto& visualDebug = VisualScriptRuntime::DebugState();
+                if (visualDebug.paused && visualDebug.graphPath == sc.VisualGraphPath)
                 {
-                    graph["events"] = nlohmann::json::object();
-                }
-                if (!graph["events"].contains("OnUpdate") || !graph["events"]["OnUpdate"].is_array())
-                {
-                    graph["events"]["OnUpdate"] = nlohmann::json::array();
-                }
-                graph["events"]["OnUpdate"].push_back({
-                    { "type", "Translate" },
-                    { "delta", { 0.0f, 0.25f, 0.0f } },
-                    { "deltaTime", true }
-                    });
-                std::ofstream out(graphPath);
-                if (out.is_open())
-                {
-                    out << graph.dump(4);
-                    EditorConsole::Log("[VisualScript] Added Translate action to " + sc.VisualGraphPath);
+                    DrawStatusPill("Graph Paused", EditorTheme::Color(EditorColorRole::Warning));
+                    ImGui::SameLine(); if (ImGui::Button("Resume Graph")) VisualScriptRuntime::Resume();
+                    ImGui::TextDisabled("Active node: %s", visualDebug.activeNodeGuid.c_str());
+                    for (const auto& [name, value] : visualDebug.watches)
+                        ImGui::Text("%s = %s", name.c_str(), value.dump().c_str());
                 }
             }
-            DrawMutedWrapped("Visual scripts are event graphs stored as JSON. Supported actions now include Log, Translate, PublishEvent, LoadScene, and SetParticlePlaying.");
+            DrawMutedWrapped("Versioned typed graphs compile to cached IR before execution. The palette is registry-driven; source-linked diagnostics identify stable node GUIDs, and cooked packages use graph bytecode rather than editor JSON.");
         }
 
         if (sc.LogicMode == ScriptLogicMode::Lua)
@@ -5227,12 +5400,14 @@ void Editor::DrawDetails()
         ImGui::Checkbox("Play On Start", &audio.playOnStart);
         ImGui::SliderFloat("Volume", &audio.volume, 0.0f, 1.0f);
         ImGui::DragFloat("Pitch", &audio.pitch, 0.01f, 0.1f, 4.0f);
-        static const char* audioBusNames[] = { "Master", "Music", "SFX", "UI", "Ambience" };
+        static const char* audioBusNames[] = { "Master", "Music", "SFX", "UI", "Ambience", "Voice" };
         int audioBus = static_cast<int>(audio.bus);
         if (ImGui::Combo("Bus", &audioBus, audioBusNames, IM_ARRAYSIZE(audioBusNames)))
         {
             audio.bus = static_cast<AudioBus>(audioBus);
         }
+        ImGui::Checkbox("Stream From Disk", &audio.streaming);
+        ImGui::SliderInt("Voice Priority", &audio.priority, 0, 100);
         ImGui::Checkbox("Spatial", &audio.spatial);
         ImGui::DragFloat("Min Distance", &audio.minDistance, 0.05f, 0.01f, 100.0f);
         ImGui::DragFloat("Max Distance", &audio.maxDistance, 0.1f, 0.01f, 1000.0f);
@@ -5319,12 +5494,38 @@ void Editor::DrawDetails()
             }
             ImGui::EndDragDropTarget();
         }
+        ImGui::BeginDisabled(animation.animationAsset.empty());
+        if (ImGui::Button("Import Model Clips"))
+        {
+            const auto clips = AssetImporter::ImportAnimationClips(animation.animationAsset);
+            animation.skeletalImportAttempted = true;
+            AssetImporter::ImportSkeletalAnimation(animation.animationAsset, animation.skeleton, animation.skeletalClips);
+            if (!clips.empty())
+            {
+                animation.states.clear();
+                for (const auto& clip : clips) animation.states.push_back({clip.name, clip, true, 1.0f});
+                animation.clip = clips.front(); animation.currentState = clips.front().name; animation.currentTime = 0.0f;
+            }
+        }
+        ImGui::EndDisabled();
+        ImGui::SameLine(); ImGui::TextDisabled("%zu imported state(s)", animation.states.size());
 
         ImGui::Checkbox("Playing", &animation.playing);
         ImGui::Checkbox("Loop", &animation.loop);
         ImGui::DragFloat("Speed", &animation.speed, 0.01f, 0.0f, 8.0f);
         ImGui::DragFloat("Clip Duration", &animation.clip.duration, 0.01f, 0.0f, 60.0f);
         ImGui::DragFloat("Current Time", &animation.currentTime, 0.01f, 0.0f, std::max(animation.clip.duration, 0.0f));
+        ImGui::Checkbox("Apply Root Motion", &animation.applyRootMotion);
+        ImGui::TextDisabled("State: %s  Bones: %zu  Blend: %.2f / %.2f",
+            animation.currentState.empty() ? "<direct clip>" : animation.currentState.c_str(),
+            animation.bonePalette.size(), animation.crossFadeTime, animation.crossFadeDuration);
+        if (ImGui::Button("Capture Clip As State"))
+        {
+            AnimationState state; state.name = "State" + std::to_string(animation.states.size() + 1);
+            state.clip = animation.clip; state.loop = animation.loop; state.speed = animation.speed; animation.states.push_back(std::move(state));
+        }
+        ImGui::SameLine();
+        if (!animation.states.empty() && ImGui::Button("Play First State")) AnimationSystem::Play(animation, animation.states.front().name, 0.15f);
 
         if (compMgr->HasComponent<TransformComponent>(selectedEntity))
         {
@@ -5434,6 +5635,12 @@ void Editor::DrawDetails()
         }
         ImGui::DragFloat("Move Speed", &nav.speed, 0.1f, 0.0f, 20.0f);
         ImGui::DragFloat("Stopping Distance", &nav.stoppingDistance, 0.01f, 0.0f, 5.0f);
+        ImGui::DragFloat("Agent Radius", &nav.radius, 0.01f, 0.01f, 5.0f);
+        ImGui::DragFloat("Agent Height", &nav.height, 0.01f, 0.1f, 10.0f);
+        ImGui::DragFloat("Max Slope", &nav.maxSlopeDegrees, 0.5f, 0.0f, 89.0f);
+        ImGui::DragFloat("Step Height", &nav.stepHeight, 0.01f, 0.0f, 2.0f);
+        ImGui::DragFloat("Repath Interval", &nav.repathInterval, 0.01f, 0.05f, 10.0f);
+        ImGui::TextDisabled("Smoothed path points: %zu", nav.pathPoints.size());
         ImGui::Checkbox("Loop Waypoints", &nav.loop);
         ImGui::Checkbox("Active Agent", &nav.active);
 
@@ -5617,10 +5824,12 @@ void Editor::DrawDetails()
     if (hasRuntimeUI && compMgr->HasComponent<RuntimeUIComponent>(selectedEntity))
     {
         auto& ui = compMgr->GetComponent<RuntimeUIComponent>(selectedEntity);
-        static const char* uiTypeNames[] = { "Canvas", "Text", "Button", "Image" };
+        static const char* uiTypeNames[] = { "Canvas", "Text", "Button", "Image", "Toggle", "Slider", "Input" };
+        static const char* uiLayoutNames[] = { "Absolute", "Horizontal", "Vertical" };
         static const char* uiAnchorNames[] = { "Top Left", "Top Center", "Top Right", "Center", "Bottom Left", "Bottom Center", "Bottom Right" };
         int uiType = static_cast<int>(ui.type);
         int uiAnchor = static_cast<int>(ui.anchor);
+        int uiLayout = static_cast<int>(ui.layout);
         ImGui::SeparatorText("Runtime UI");
         ImGui::Checkbox("Is Screen UI", &ui.isScreenUI);
         ImGui::Checkbox("Canvas Root", &ui.isCanvasRoot);
@@ -5628,6 +5837,7 @@ void Editor::DrawDetails()
         {
             ui.type = static_cast<RuntimeUIElementType>(uiType);
         }
+        if (ImGui::Combo("Layout", &uiLayout, uiLayoutNames, IM_ARRAYSIZE(uiLayoutNames))) ui.layout = static_cast<RuntimeUILayout>(uiLayout);
         if (!ui.isCanvasRoot && ui.type != RuntimeUIElementType::Canvas &&
             ImGui::Combo("Anchor", &uiAnchor, uiAnchorNames, IM_ARRAYSIZE(uiAnchorNames)))
         {
@@ -5646,7 +5856,7 @@ void Editor::DrawDetails()
         {
             ui.text = uiTextBuffer;
         }
-        if (ui.type == RuntimeUIElementType::Button)
+        if (ui.type == RuntimeUIElementType::Button || ui.type == RuntimeUIElementType::Toggle || ui.type == RuntimeUIElementType::Slider || ui.type == RuntimeUIElementType::Input)
         {
             const ScriptComponent* script = compMgr->HasComponent<ScriptComponent>(selectedEntity)
                 ? &compMgr->GetComponent<ScriptComponent>(selectedEntity)
@@ -5798,6 +6008,21 @@ void Editor::DrawDetails()
         }
         ImGui::DragFloat2("UI Offset", &ui.offsetX, 1.0f);
         ImGui::DragFloat2("UI Size", &ui.width, 1.0f, 1.0f, 1024.0f);
+        ImGui::DragFloat2("Reference Resolution", &ui.referenceWidth, 1.0f, 1.0f, 8192.0f);
+        ImGui::DragFloat("Layout Spacing", &ui.spacing, 0.25f, 0.0f, 256.0f);
+        if (ui.type == RuntimeUIElementType::Slider)
+        {
+            ImGui::DragFloatRange2("Slider Range", &ui.minimum, &ui.maximum, 0.01f);
+            ui.value = std::clamp(ui.value, ui.minimum, ui.maximum);
+            ImGui::SliderFloat("Slider Value", &ui.value, ui.minimum, ui.maximum);
+        }
+        else if (ui.type == RuntimeUIElementType::Toggle)
+        {
+            bool toggled = ui.value >= 0.5f; if (ImGui::Checkbox("Toggle Value", &toggled)) ui.value = toggled ? 1.0f : 0.0f;
+        }
+        ImGui::Checkbox("Interactable", &ui.interactable);
+        ImGui::Checkbox("Focusable", &ui.focusable);
+        ImGui::InputInt("Navigation Order", &ui.navigationOrder);
         ImGui::Checkbox("Visible", &ui.visible);
         ImGui::TextDisabled("Drag selected UI elements directly in the Scene view to place them.");
     }
@@ -5888,7 +6113,7 @@ void Editor::DrawAssetsPanel()
 
     auto& assets = assetDB.GetAssets();
     ImGui::BeginChild("AssetBrowserSummary", ImVec2(0.0f, 76.0f), true);
-    DrawStatusPill("Project Assets", kMiniInfoColor);
+    DrawStatusPill("Project Assets", EditorTheme::Color(EditorColorRole::Info));
     ImGui::Separator();
     ImGui::TextWrapped("%d asset(s) indexed. Drag models, materials, scripts, prefabs, and scenes into the viewport or inspector.", static_cast<int>(assets.size()));
     ImGui::EndChild();
@@ -5999,6 +6224,11 @@ void Editor::DrawAssetsPanel()
 
     static char searchBuf[128] = "";
     ImGui::InputTextWithHint("##SearchAssets", "Search assets...", searchBuf, IM_ARRAYSIZE(searchBuf));
+    static const char* assetFilters[] = { "All Types", "Models", "Textures", "Audio", "Scripts", "Prefabs", "Scenes", "Materials" };
+    ImGui::SetNextItemWidth(150.0f);
+    ImGui::Combo("##AssetTypeFilter", &assetTypeFilter, assetFilters, IM_ARRAYSIZE(assetFilters));
+    ImGui::SameLine();
+    if (ImGui::Button(assetListView ? "Grid View" : "List View")) assetListView = !assetListView;
     ImGui::Separator();
 
     std::string query = searchBuf;
@@ -6006,8 +6236,8 @@ void Editor::DrawAssetsPanel()
 
 
     // --- Grid of Assets ---
-    const float assetCardWidth = 104.0f;
-    const float assetCardHeight = 124.0f;
+    const float assetCardWidth = assetListView ? std::max(240.0f, ImGui::GetContentRegionAvail().x) : 104.0f;
+    const float assetCardHeight = assetListView ? 82.0f : 124.0f;
     const float assetStride = assetCardWidth + ImGui::GetStyle().ItemSpacing.x;
     const int itemsPerRow = std::max(1, static_cast<int>(ImGui::GetContentRegionAvail().x / assetStride));
     int itemCount = 0;
@@ -6020,6 +6250,8 @@ void Editor::DrawAssetsPanel()
         {
             continue;
         }
+        const int typeIndex = static_cast<int>(a.type);
+        if (assetTypeFilter > 0 && typeIndex != assetTypeFilter) continue;
 
         ImGui::PushID(a.path.c_str());
         ImGui::BeginChild("AssetCard", ImVec2(assetCardWidth, assetCardHeight), true);
@@ -6091,7 +6323,7 @@ void Editor::DrawAssetsPanel()
     {
         ImGui::Separator();
         ImGui::BeginChild("SelectedAssetDetails", ImVec2(0.0f, selectedAsset->type == AssetType::Audio ? 300.0f : 230.0f), true);
-        DrawStatusPill("Selected Asset", kMiniInfoColor);
+        DrawStatusPill("Selected Asset", EditorTheme::Color(EditorColorRole::Info));
         ImGui::Separator();
         ImGui::TextWrapped("%s", selectedAsset->name.c_str());
         DrawMutedWrapped(selectedAsset->path.c_str());
@@ -6121,11 +6353,25 @@ void Editor::DrawAssetsPanel()
         }
         if (!selectedAsset->metadataValid)
         {
-            DrawStatusPill("Metadata needs attention.", kMiniWarningColor);
+            DrawStatusPill("Metadata needs attention.", EditorTheme::Color(EditorColorRole::Warning));
         }
         for (const std::string& warning : selectedAsset->importWarnings)
         {
-            ImGui::TextColored(ImVec4(1.0f, 0.70f, 0.35f, 1.0f), "%s", warning.c_str());
+            ImGui::TextColored(EditorTheme::Color(EditorColorRole::Warning), "%s", warning.c_str());
+        }
+        if (!selectedAsset->dependencies.empty())
+        {
+            ImGui::SeparatorText("Dependencies");
+            for (const auto& dependency : selectedAsset->dependencies) ImGui::BulletText("%s", dependency.c_str());
+        }
+        if (!selectedAsset->guid.empty())
+        {
+            const auto dependants = assetDB.GetDependants(selectedAsset->guid);
+            if (!dependants.empty())
+            {
+                ImGui::SeparatorText("Referenced By");
+                for (const auto* dependant : dependants) ImGui::BulletText("%s", dependant->path.c_str());
+            }
         }
         if (ImGui::Button("Reimport", ImVec2(110.0f, 30.0f)))
         {
@@ -6277,81 +6523,205 @@ void Editor::StopAudioPreview()
 
 
 
+void Editor::RefreshProjectEditorPreferences()
+{
+    if (!ProjectManager::HasActiveProject())
+    {
+        return;
+    }
+
+    const auto& project = ProjectManager::GetActive();
+    if (editorPreferencesProject == project.projectFile)
+    {
+        return;
+    }
+
+    editorPreferencesProject = project.projectFile;
+    const std::filesystem::path preferencesPath = project.rootPath / "Config" / "editor_preferences.json";
+    EditorTheme::Load(preferencesPath, themeSettings);
+    EditorTheme::Apply(themeSettings);
+
+    const std::filesystem::path layoutPath = EditorLayout::ProjectIniPath(project.rootPath);
+    const bool layoutValid = EditorLayout::ValidateOrQuarantine(layoutPath);
+    editorLayoutIniPath = layoutPath.string();
+    ImGuiIO& io = ImGui::GetIO();
+    io.IniFilename = editorLayoutIniPath.c_str();
+    if (layoutValid && std::filesystem::exists(layoutPath))
+    {
+        ImGui::LoadIniSettingsFromDisk(editorLayoutIniPath.c_str());
+        rebuildDockLayout = false;
+    }
+    else
+    {
+        rebuildDockLayout = true;
+    }
+}
+
+void Editor::ApplyLayoutPreset(const EditorLayoutPreset preset)
+{
+    activeLayoutPreset = preset;
+    rebuildDockLayout = true;
+}
+
+void Editor::DrawEditorPreferences()
+{
+    if (!showEditorPreferences)
+    {
+        return;
+    }
+    if (!ImGui::Begin("Editor Preferences", &showEditorPreferences))
+    {
+        ImGui::End();
+        return;
+    }
+
+    ImGui::SeparatorText("Appearance & Accessibility");
+    bool changed = false;
+    changed = ImGui::SliderFloat("UI Scale", &themeSettings.dpiScale,
+        EditorTheme::MinimumDpiScale, EditorTheme::MaximumDpiScale, "%.2fx") || changed;
+    int density = themeSettings.density == EditorDensity::Comfortable ? 1 : 0;
+    if (ImGui::Combo("Density", &density, "Compact\0Comfortable\0"))
+    {
+        themeSettings.density = density == 1 ? EditorDensity::Comfortable : EditorDensity::Compact;
+        changed = true;
+    }
+    changed = ImGui::Checkbox("High Contrast", &themeSettings.highContrast) || changed;
+    changed = ImGui::Checkbox("Reduced Animation", &themeSettings.reducedAnimation) || changed;
+    if (changed)
+    {
+        themeSettings = EditorTheme::Sanitize(themeSettings);
+        EditorTheme::Apply(themeSettings);
+    }
+
+    if (ProjectManager::HasActiveProject() && ImGui::Button("Save For Project"))
+    {
+        const auto path = ProjectManager::GetActive().rootPath / "Config" / "editor_preferences.json";
+        statusText = EditorTheme::Save(path, themeSettings)
+            ? "Saved editor preferences"
+            : "Could not save editor preferences";
+        statusTimer = 3.0f;
+    }
+    ImGui::SameLine();
+    if (ImGui::Button("Reset Theme"))
+    {
+        themeSettings = {};
+        EditorTheme::Apply(themeSettings);
+    }
+    ImGui::End();
+}
+
+void Editor::DrawCommandPalette()
+{
+    if (showCommandPalette)
+    {
+        ImGui::OpenPopup("Command Palette");
+        showCommandPalette = false;
+        commandSearch[0] = '\0';
+    }
+    ImGui::SetNextWindowSize(ImVec2(560.0f * themeSettings.dpiScale, 430.0f * themeSettings.dpiScale), ImGuiCond_Appearing);
+    if (!ImGui::BeginPopupModal("Command Palette", nullptr, ImGuiWindowFlags_NoResize))
+    {
+        return;
+    }
+
+    ImGui::SetKeyboardFocusHere(ImGuiCond_Appearing);
+    ImGui::InputTextWithHint("##CommandSearch", "Search commands...", commandSearch, IM_ARRAYSIZE(commandSearch));
+    const std::string query = EditorToLowerCopy(commandSearch);
+    auto command = [&](const char* name, const char* shortcut, const auto& action)
+        {
+            if (!query.empty() && EditorToLowerCopy(name).find(query) == std::string::npos) return;
+            if (ImGui::Selectable(name))
+            {
+                action();
+                ImGui::CloseCurrentPopup();
+            }
+            if (shortcut != nullptr && ImGui::IsItemHovered()) ImGui::SetTooltip("%s", shortcut);
+        };
+
+    command("Scene: Save", "Ctrl+S", [this] { SaveActiveScene(); });
+    command("Scene: Add Entity", "Ctrl+Shift+A", [this] { RequestAddEntityModal(); });
+    command("Scene: Bake Lighting", nullptr, [this] { StartLightingBake(); });
+    command("Play: Toggle", "F5", [this] { TogglePlayMode(); });
+    command("Project: Build Settings", "Ctrl+B", [this] { showBuildSettingsPanel = true; });
+    command("Project: Health", nullptr, [this] { showProjectHealthPanel = true; });
+    command("Script: New Lua Script", nullptr, [this] { requestCreateScriptPopup = true; });
+    command("Editor: Preferences", nullptr, [this] { showEditorPreferences = true; });
+    command("Layout: Reset General", nullptr, [this] { ApplyLayoutPreset(EditorLayoutPreset::General); });
+
+    ImGui::Separator();
+    ImGui::TextDisabled("Esc closes. Commands execute through the same validated editor paths as menus and shortcuts.");
+    if (ImGui::IsKeyPressed(ImGuiKey_Escape)) ImGui::CloseCurrentPopup();
+    ImGui::EndPopup();
+}
+
+void Editor::DrawStatusBar()
+{
+    const ImGuiViewport* viewport = ImGui::GetMainViewport();
+    const float height = 24.0f * themeSettings.dpiScale;
+    ImGui::SetNextWindowPos({ viewport->WorkPos.x, viewport->WorkPos.y + viewport->WorkSize.y - height });
+    ImGui::SetNextWindowSize({ viewport->WorkSize.x, height });
+    ImGui::SetNextWindowViewport(viewport->ID);
+    const ImGuiWindowFlags flags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoDocking |
+        ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoNav;
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(EditorTheme::Spacing().mediumGap, EditorTheme::Spacing().smallGap));
+    if (ImGui::Begin("##MiniEngineStatusBar", nullptr, flags))
+    {
+        const auto& project = ProjectManager::GetActive();
+        ImGui::Text("%s  |  %s", project.name.c_str(), activeScenePath.empty() ? "No scene" : activeScenePath.filename().string().c_str());
+        ImGui::SameLine();
+        ImGui::TextColored(sceneDirty ? EditorTheme::Color(EditorColorRole::Warning) : EditorTheme::Color(EditorColorRole::Success),
+            "| %s", sceneDirty ? "Unsaved" : "Saved");
+        ImGui::SameLine();
+        ImGui::Text("| %s | %s | %.1f FPS (%.2f ms)",
+            engineMode == EngineMode::Play ? "Play" : "Edit",
+            packageBuildRunning ? "Build running" : "Background idle",
+            ImGui::GetIO().Framerate,
+            ImGui::GetIO().Framerate > 0.0f ? 1000.0f / ImGui::GetIO().Framerate : 0.0f);
+    }
+    ImGui::End();
+    ImGui::PopStyleVar();
+}
+
 void Editor::BeginDockSpace()
 {
-    static bool dockspaceInitialized = false;
-
     ImGuiWindowFlags windowFlags =
-        ImGuiWindowFlags_MenuBar |
-        ImGuiWindowFlags_NoDocking |
-        ImGuiWindowFlags_NoTitleBar |
-        ImGuiWindowFlags_NoCollapse |
-        ImGuiWindowFlags_NoResize |
-        ImGuiWindowFlags_NoMove |
-        ImGuiWindowFlags_NoBringToFrontOnFocus |
-        ImGuiWindowFlags_NoNavFocus;
+        ImGuiWindowFlags_MenuBar | ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoTitleBar |
+        ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove |
+        ImGuiWindowFlags_NoBringToFrontOnFocus | ImGuiWindowFlags_NoNavFocus;
 
     const ImGuiViewport* viewport = ImGui::GetMainViewport();
     ImGui::SetNextWindowPos(viewport->Pos);
     ImGui::SetNextWindowSize(viewport->Size);
     ImGui::SetNextWindowViewport(viewport->ID);
-
     ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 0.0f);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
-
     ImGui::Begin("DockSpaceRoot", nullptr, windowFlags);
-
     ImGui::PopStyleVar(2);
 
-    ImGuiID dockspaceID = ImGui::GetID("MainDockSpace");
+    const ImGuiID dockspaceID = ImGui::GetID("MainDockSpace");
+    ImGui::DockSpace(dockspaceID, ImVec2(0.0f, -24.0f * themeSettings.dpiScale), ImGuiDockNodeFlags_PassthruCentralNode);
 
-    // Always create the dockspace every frame
-    ImGui::DockSpace(
-        dockspaceID,
-        ImVec2(0.0f, 0.0f),
-        ImGuiDockNodeFlags_PassthruCentralNode
-    );
-
-  
-    if (!dockspaceInitialized)
+    if (rebuildDockLayout)
     {
-        // Dockspace node must exist before DockBuilder touches it
-        if (ImGui::DockBuilderGetNode(dockspaceID) == nullptr)
-        {
-            ImGui::End();
-            return; // try again next frame
-        }
-
-        dockspaceInitialized = true;
-
+        const EditorLayoutSpec& spec = EditorLayout::Describe(activeLayoutPreset);
         ImGui::DockBuilderRemoveNode(dockspaceID);
         ImGui::DockBuilderAddNode(dockspaceID, ImGuiDockNodeFlags_DockSpace);
         ImGui::DockBuilderSetNodeSize(dockspaceID, viewport->Size);
 
         ImGuiID dockMain = dockspaceID;
-        ImGuiID dockLeft = 0, dockRight = 0, dockBottom = 0;
-
-        ImGui::DockBuilderSplitNode(dockMain, ImGuiDir_Left, 0.20f, &dockLeft, &dockMain);
-        ImGui::DockBuilderSplitNode(dockMain, ImGuiDir_Right, 0.25f, &dockRight, &dockMain);
-        ImGui::DockBuilderSplitNode(dockMain, ImGuiDir_Down, 0.25f, &dockBottom, &dockMain);
-
-        ImGui::DockBuilderDockWindow("Hierarchy", dockLeft);
-        ImGui::DockBuilderDockWindow("Details", dockRight);
-        ImGui::DockBuilderDockWindow("Console", dockBottom);
-        ImGui::DockBuilderDockWindow("Assets", dockBottom);
-        ImGui::DockBuilderDockWindow("Importer Diagnostics", dockBottom);
-        ImGui::DockBuilderDockWindow("Script Editor", dockMain);
-        ImGui::DockBuilderDockWindow("Scene", dockMain);
-
-        if (!openScripts.empty())
-        {
-            ImGui::DockBuilderDockWindow("Script Docs", dockRight);
-        }
- 
-
+        ImGuiID dockLeft = 0;
+        ImGuiID dockRight = 0;
+        ImGuiID dockBottom = 0;
+        ImGui::DockBuilderSplitNode(dockMain, ImGuiDir_Left, spec.leftRatio, &dockLeft, &dockMain);
+        ImGui::DockBuilderSplitNode(dockMain, ImGuiDir_Right, spec.rightRatio, &dockRight, &dockMain);
+        ImGui::DockBuilderSplitNode(dockMain, ImGuiDir_Down, spec.bottomRatio, &dockBottom, &dockMain);
+        for (const auto& panel : spec.leftPanels) ImGui::DockBuilderDockWindow(panel.c_str(), dockLeft);
+        for (const auto& panel : spec.centrePanels) ImGui::DockBuilderDockWindow(panel.c_str(), dockMain);
+        for (const auto& panel : spec.rightPanels) ImGui::DockBuilderDockWindow(panel.c_str(), dockRight);
+        for (const auto& panel : spec.bottomPanels) ImGui::DockBuilderDockWindow(panel.c_str(), dockBottom);
         ImGui::DockBuilderFinish(dockspaceID);
+        rebuildDockLayout = false;
     }
-
     ImGui::End();
 }
 
@@ -6378,8 +6748,6 @@ void Editor::EnterPlayMode()
     }
 
     inputSystem->SetGameplayEnabled(true);
-
-    const auto& project = ProjectManager::GetActive();
 
     SaveActiveScene();
 
@@ -6426,6 +6794,17 @@ void Editor::EnterPlayMode()
 
 void Editor::ExitPlayMode()
 {
+    if (scriptSystem != nullptr)
+    {
+        for (EntityID id = 0; id < entityMgr->GetMaxEntities(); ++id)
+        {
+            const Entity entity = entityMgr->GetEntity(id);
+            if (entityMgr->IsAlive(entity) && compMgr->HasComponent<ScriptComponent>(entity))
+                scriptSystem->NotifyDestroy(entity, compMgr->GetComponent<ScriptComponent>(entity));
+        }
+        scriptSystem->FlushDeferredMutations();
+    }
+
     // Clear runtime state
     entityMgr->Clear();
     compMgr->Clear();
@@ -6776,7 +7155,7 @@ void Editor::DrawScriptErrorsPanel()
 
     if (entityMgr == nullptr || compMgr == nullptr)
     {
-        DrawInfoBox("script-errors-empty-scene", "No Scene Loaded", "Open a scene to inspect Lua load/runtime diagnostics.", kMiniInfoColor);
+        DrawInfoBox("script-errors-empty-scene", "No Scene Loaded", "Open a scene to inspect Lua load/runtime diagnostics.", EditorTheme::Color(EditorColorRole::Info));
         ImGui::End();
         return;
     }
@@ -6822,19 +7201,56 @@ void Editor::DrawScriptErrorsPanel()
     const int groupedErrorCount = static_cast<int>(activeScriptErrors.size());
     const int recentErrorCount = recentErrors != nullptr ? static_cast<int>(recentErrors->size()) : 0;
 
-    if (groupedErrorCount == 0 && recentErrorCount == 0)
+    const ScriptDebuggerSnapshot* debugger = scriptSystem != nullptr ? &scriptSystem->GetDebuggerSnapshot() : nullptr;
+    if (groupedErrorCount == 0 && recentErrorCount == 0 && (debugger == nullptr || !debugger->paused))
     {
-        DrawInfoBox("script-errors-clean", "Clean", "No Lua script errors. New runtime and load diagnostics will appear here with file, line, entity, and recovery actions.", kMiniSuccessColor);
+        DrawInfoBox("script-errors-clean", "Clean", "No Lua script errors. New runtime and load diagnostics will appear here with file, line, entity, callback, and recovery actions.", EditorTheme::Color(EditorColorRole::Success));
         ImGui::End();
         return;
     }
 
     ImGui::BeginChild("ScriptErrorSummary", ImVec2(0.0f, 70.0f), true);
-    DrawStatusPill(groupedErrorCount > 0 ? "Attention Needed" : "Recent Diagnostics", groupedErrorCount > 0 ? kMiniErrorColor : kMiniWarningColor);
+    DrawStatusPill(groupedErrorCount > 0 ? "Attention Needed" : "Recent Diagnostics", groupedErrorCount > 0 ? EditorTheme::Color(EditorColorRole::Error) : EditorTheme::Color(EditorColorRole::Warning));
     ImGui::Separator();
     ImGui::TextWrapped("Active entity errors: %d   Recent diagnostics: %d", groupedErrorCount, recentErrorCount);
     ImGui::EndChild();
     ImGui::Spacing();
+
+    if (debugger != nullptr && debugger->paused)
+    {
+        ImGui::BeginChild("LuaDebugger", ImVec2(0.0f, 220.0f), true);
+        DrawStatusPill("Lua Paused", EditorTheme::Color(EditorColorRole::Warning));
+        ImGui::SameLine();
+        if (ImGui::Button("Resume")) scriptSystem->ResumeDebugger();
+        ImGui::Text("Entity %u:%u | Callback %s", debugger->entity.id, debugger->entity.generation, debugger->callback.c_str());
+        ImGui::TextWrapped("%s", debugger->message.c_str());
+        if (ImGui::BeginTabBar("LuaDebuggerTabs"))
+        {
+            if (ImGui::BeginTabItem("Call Stack"))
+            {
+                for (const auto& frame : debugger->callStack)
+                {
+                    if (ImGui::Selectable((frame.function + "  " + frame.scriptPath + ":" + std::to_string(frame.line)).c_str()))
+                        queueScriptJump(frame.scriptPath, frame.line);
+                }
+                ImGui::EndTabItem();
+            }
+            if (ImGui::BeginTabItem("Locals / State"))
+            {
+                for (const auto& [name, value] : debugger->locals) ImGui::Text("%s = %s", name.c_str(), value.c_str());
+                if (debugger->locals.empty()) ImGui::TextDisabled("No serializable State values at this frame.");
+                ImGui::EndTabItem();
+            }
+            if (ImGui::BeginTabItem("Watch"))
+            {
+                ImGui::TextDisabled("Watch evaluation is read-only; serializable State values appear as debugger locals.");
+                for (const auto& [name, value] : debugger->watches) ImGui::Text("%s = %s", name.c_str(), value.c_str());
+                ImGui::EndTabItem();
+            }
+            ImGui::EndTabBar();
+        }
+        ImGui::EndChild();
+    }
 
     ImGui::BeginChild("ScriptErrorList", ImVec2(0.0f, 0.0f), true);
     if (!activeScriptErrors.empty())
@@ -6848,7 +7264,7 @@ void Editor::DrawScriptErrorsPanel()
             if (ImGui::CollapsingHeader(header.c_str(), ImGuiTreeNodeFlags_DefaultOpen))
             {
                 ImGui::BeginChild("ActiveScriptErrorCard", ImVec2(0.0f, 118.0f), true);
-                DrawStatusPill("Lua Error", kMiniErrorColor);
+                DrawStatusPill("Lua Error", EditorTheme::Color(EditorColorRole::Error));
                 SameLineIfRoom(220.0f);
                 ImGui::TextDisabled("Function: %s", script.LastErrorFunction.empty() ? "<unknown>" : script.LastErrorFunction.c_str());
                 SameLineIfRoom(90.0f);
@@ -6926,7 +7342,7 @@ void Editor::DrawCreateScriptPopup()
         ImGuiWindowFlags_AlwaysAutoResize))
         return;
 
-    DrawInfoBox("create-script-intro", "Lua Script", "Scripts are created under Assets/Scripts so editor play mode and packaged builds resolve the same project-relative path.", kMiniInfoColor);
+    DrawInfoBox("create-script-intro", "Lua Script", "Scripts are created under Assets/Scripts so editor play mode and packaged builds resolve the same project-relative path.", EditorTheme::Color(EditorColorRole::Info));
 
     ImGui::TextUnformatted("Script name");
     ImGui::SetNextItemWidth(-1.0f);
@@ -6984,7 +7400,7 @@ void Editor::DrawCreateScriptPopup()
     }
 
     ImGui::BeginChild("ScriptTemplatePreview", ImVec2(0.0f, 74.0f), true);
-    DrawStatusPill(templateNames[templateIndex], kMiniInfoColor);
+    DrawStatusPill(templateNames[templateIndex], EditorTheme::Color(EditorColorRole::Info));
     ImGui::Separator();
     DrawMutedWrapped(templateDescriptions[templateIndex]);
     ImGui::EndChild();
@@ -7128,7 +7544,7 @@ void Editor::DrawOnboardingPanel()
 
     if (!ProjectManager::HasActiveProject())
     {
-        DrawInfoBox("onboarding-no-project", "No Project Open", "Create or open a project to show guided template steps, next actions, and troubleshooting links.", kMiniInfoColor);
+        DrawInfoBox("onboarding-no-project", "No Project Open", "Create or open a project to show guided template steps, next actions, and troubleshooting links.", EditorTheme::Color(EditorColorRole::Info));
         ImGui::End();
         return;
     }
@@ -7137,7 +7553,7 @@ void Editor::DrawOnboardingPanel()
     OnboardingStateView state = LoadOnboardingState(project);
     if (!state.fileExists)
     {
-        DrawInfoBox("onboarding-missing", "No Guide For This Project", "Guided templates create Config/onboarding.json. Existing projects still work normally; create a Guided First Game project to try the live tutorial flow.", kMiniInfoColor);
+        DrawInfoBox("onboarding-missing", "No Guide For This Project", "Guided templates create Config/onboarding.json. Existing projects still work normally; create a Guided First Game project to try the live tutorial flow.", EditorTheme::Color(EditorColorRole::Info));
         if (ImGui::Button("Open Getting Started", ImVec2(180.0f, 30.0f)))
         {
             OpenRepoRelativePath("docs/GETTING_STARTED.md");
@@ -7153,7 +7569,7 @@ void Editor::DrawOnboardingPanel()
 
     if (!state.valid)
     {
-        DrawInfoBox("onboarding-invalid", "Guide Needs Attention", state.error.empty() ? "The onboarding state file could not be read." : state.error.c_str(), kMiniErrorColor);
+        DrawInfoBox("onboarding-invalid", "Guide Needs Attention", state.error.empty() ? "The onboarding state file could not be read." : state.error.c_str(), EditorTheme::Color(EditorColorRole::Error));
         ImGui::End();
         return;
     }
@@ -7186,11 +7602,11 @@ void Editor::DrawOnboardingPanel()
 
     ImGui::PushStyleColor(ImGuiCol_ChildBg, ImGui::GetStyleColorVec4(ImGuiCol_FrameBg));
     ImGui::BeginChild("OnboardingSummary", ImVec2(0.0f, 124.0f), true);
-    DrawStatusPill(state.templateName.empty() ? "Project Guide" : state.templateName.c_str(), kMiniInfoColor);
+    DrawStatusPill(state.templateName.empty() ? "Project Guide" : state.templateName.c_str(), EditorTheme::Color(EditorColorRole::Info));
     ImGui::SameLine();
-    DrawStatusPill(state.enabled ? "Enabled" : "Disabled", state.enabled ? kMiniSuccessColor : kMiniWarningColor);
+    DrawStatusPill(state.enabled ? "Enabled" : "Disabled", state.enabled ? EditorTheme::Color(EditorColorRole::Success) : EditorTheme::Color(EditorColorRole::Warning));
     ImGui::SameLine();
-    DrawStatusPill(state.hidden ? "Hidden At Startup" : "Auto Opens", state.hidden ? kMiniWarningColor : kMiniSuccessColor);
+    DrawStatusPill(state.hidden ? "Hidden At Startup" : "Auto Opens", state.hidden ? EditorTheme::Color(EditorColorRole::Warning) : EditorTheme::Color(EditorColorRole::Success));
     ImGui::Separator();
     ImGui::ProgressBar(progress, ImVec2(-1.0f, 0.0f), progressLabel.c_str());
     ImGui::TextDisabled("Ready project targets: %d / %d", readyTargets, totalSteps);
@@ -7240,13 +7656,13 @@ void Editor::DrawOnboardingPanel()
     ImGui::BeginChild("OnboardingNextStep", ImVec2(0.0f, nextStep != nullptr ? 176.0f : 106.0f), true);
     if (nextStep == nullptr)
     {
-        DrawStatusPill("Guide Complete", kMiniSuccessColor);
+        DrawStatusPill("Guide Complete", EditorTheme::Color(EditorColorRole::Success));
         ImGui::Separator();
         DrawMutedWrapped("All checklist steps are marked complete. Keep iterating in Project Health, Build Settings, and Script Errors before packaging a tester build.");
     }
     else
     {
-        DrawStatusPill("Next Step", kMiniWarningColor);
+        DrawStatusPill("Next Step", EditorTheme::Color(EditorColorRole::Warning));
         ImGui::SameLine();
         ImGui::TextUnformatted(nextStep->title.c_str());
         ImGui::Separator();
@@ -7256,7 +7672,7 @@ void Editor::DrawOnboardingPanel()
         {
             ImGui::TextDisabled("Target: %s", nextStep->targetPath.c_str());
             ImGui::SameLine();
-            DrawStatusPill(nextStep->targetExists ? "Found" : "Missing", nextStep->targetExists ? kMiniSuccessColor : kMiniErrorColor);
+            DrawStatusPill(nextStep->targetExists ? "Found" : "Missing", nextStep->targetExists ? EditorTheme::Color(EditorColorRole::Success) : EditorTheme::Color(EditorColorRole::Error));
         }
 
         if (ImGui::Button("Mark Step Done", ImVec2(140.0f, 30.0f)))
@@ -7289,7 +7705,7 @@ void Editor::DrawOnboardingPanel()
     ImGui::SeparatorText("Checklist");
     if (state.steps.empty())
     {
-        DrawInfoBox("onboarding-empty", "No Steps", "This guide file exists but does not contain checklist entries.", kMiniWarningColor);
+        DrawInfoBox("onboarding-empty", "No Steps", "This guide file exists but does not contain checklist entries.", EditorTheme::Color(EditorColorRole::Warning));
         ImGui::End();
         return;
     }
@@ -7314,15 +7730,15 @@ void Editor::DrawOnboardingPanel()
             ImGui::TableSetColumnIndex(0);
             if (step.completed)
             {
-                DrawStatusPill("Done", kMiniSuccessColor);
+                DrawStatusPill("Done", EditorTheme::Color(EditorColorRole::Success));
             }
             else if (step.targetExists)
             {
-                DrawStatusPill("Ready", kMiniWarningColor);
+                DrawStatusPill("Ready", EditorTheme::Color(EditorColorRole::Warning));
             }
             else
             {
-                DrawStatusPill("Missing", kMiniErrorColor);
+                DrawStatusPill("Missing", EditorTheme::Color(EditorColorRole::Error));
             }
 
             ImGui::TableSetColumnIndex(1);
@@ -7375,7 +7791,7 @@ void Editor::DrawProjectHealthPanel()
 
     if (!ProjectManager::HasActiveProject() || entityMgr == nullptr || compMgr == nullptr)
     {
-        DrawInfoBox("project-health-empty", "No Active Project", "Open or create a project to inspect scene paths, assets, scripts, and entity references.", kMiniInfoColor);
+        DrawInfoBox("project-health-empty", "No Active Project", "Open or create a project to inspect scene paths, assets, scripts, and entity references.", EditorTheme::Color(EditorColorRole::Info));
         ImGui::End();
         return;
     }
@@ -7576,7 +7992,7 @@ void Editor::DrawProjectHealthPanel()
 
     ImGui::BeginChild("ProjectHealthSummary", ImVec2(0.0f, 92.0f), true);
     DrawStatusPill(errorCount > 0 ? "Needs Attention" : (warningCount > 0 ? "Review" : "Healthy"),
-        errorCount > 0 ? kMiniErrorColor : (warningCount > 0 ? kMiniWarningColor : kMiniSuccessColor));
+        errorCount > 0 ? EditorTheme::Color(EditorColorRole::Error) : (warningCount > 0 ? EditorTheme::Color(EditorColorRole::Warning) : EditorTheme::Color(EditorColorRole::Success)));
     ImGui::Separator();
     ImGui::TextWrapped("Project: %s", project.name.c_str());
     ImGui::Text("Errors: %d   Warnings: %d   Assets: %d", errorCount, warningCount, static_cast<int>(assetDB.GetAssets().size()));
@@ -7589,7 +8005,7 @@ void Editor::DrawProjectHealthPanel()
 
     if (issues.empty())
     {
-        DrawInfoBox("project-health-clean", "All Clear", "No missing assets, invalid entity references, or active Lua errors were found in the current scene.", kMiniSuccessColor);
+        DrawInfoBox("project-health-clean", "All Clear", "No missing assets, invalid entity references, or active Lua errors were found in the current scene.", EditorTheme::Color(EditorColorRole::Success));
     }
     else
     {
@@ -7603,7 +8019,7 @@ void Editor::DrawProjectHealthPanel()
             {
                 ImGui::TableNextRow();
                 ImGui::TableSetColumnIndex(0);
-                DrawStatusPill(issue.error ? "Error" : "Warning", issue.error ? kMiniErrorColor : kMiniWarningColor);
+                DrawStatusPill(issue.error ? "Error" : "Warning", issue.error ? EditorTheme::Color(EditorColorRole::Error) : EditorTheme::Color(EditorColorRole::Warning));
                 ImGui::TableSetColumnIndex(1);
                 ImGui::TextWrapped("%s", issue.text.c_str());
             }
@@ -7811,7 +8227,7 @@ void Editor::DrawProjectSettingsPanel()
 
     if (!ProjectManager::HasActiveProject())
     {
-        DrawInfoBox("build-settings-empty", "No Active Project", "Open or create a project before configuring package output, render profile, and startup scenes.", kMiniInfoColor);
+        DrawInfoBox("build-settings-empty", "No Active Project", "Open or create a project before configuring package output, render profile, and startup scenes.", EditorTheme::Color(EditorColorRole::Info));
         ImGui::End();
         return;
     }
@@ -7840,7 +8256,7 @@ void Editor::DrawProjectSettingsPanel()
 
     ImGui::BeginChild("BuildSettingsSummary", ImVec2(0.0f, packageBuildRunning || packageBuildHasResult ? 136.0f : 96.0f), true);
     DrawStatusPill(packageBuildRunning ? "Packaging" : (buildSettingsDirty ? "Unsaved Changes" : "Ready"),
-        packageBuildRunning ? kMiniInfoColor : (buildSettingsDirty ? kMiniWarningColor : kMiniSuccessColor));
+        packageBuildRunning ? EditorTheme::Color(EditorColorRole::Info) : (buildSettingsDirty ? EditorTheme::Color(EditorColorRole::Warning) : EditorTheme::Color(EditorColorRole::Success)));
     ImGui::Separator();
     ImGui::TextWrapped("Project: %s", project.name.c_str());
     DrawMutedWrapped("Save build settings before packaging so the runtime manifest, copied assets, scripts, and startup scene stay in sync.");
@@ -7852,7 +8268,7 @@ void Editor::DrawProjectSettingsPanel()
     }
     else if (packageBuildHasResult)
     {
-        const ImVec4 resultColor = lastPackageResult.succeeded ? kMiniSuccessColor : kMiniErrorColor;
+        const ImVec4 resultColor = lastPackageResult.succeeded ? EditorTheme::Color(EditorColorRole::Success) : EditorTheme::Color(EditorColorRole::Error);
         DrawStatusPill(lastPackageResult.succeeded ? "Last Build Passed" : "Last Build Failed", resultColor);
         ImGui::SameLine();
         ImGui::TextDisabled(
@@ -7903,13 +8319,24 @@ void Editor::DrawProjectSettingsPanel()
         buildSettingsDirty = true;
     }
 
-    static const char* renderProfileNames[] = { "Modern", "RetroPSX" };
-    int renderProfileIndex = editableBuildProfile.renderProfile == "RetroPSX" ? 1 : 0;
+    const auto& packageRenderProfiles = RenderProfileAsset::Presets();
+    int renderProfileIndex = 0;
+    const std::string storedRenderProfile = editableBuildProfile.renderProfile == "RetroPSX" ? "psx-clean" :
+        (editableBuildProfile.renderProfile == "Modern" ? "modern-balanced" : editableBuildProfile.renderProfile);
+    for (int index = 0; index < static_cast<int>(packageRenderProfiles.size()); ++index)
+        if (packageRenderProfiles[index].id == storedRenderProfile) renderProfileIndex = index;
     ImGui::SetNextItemWidth(220.0f);
-    if (ImGui::Combo("Render Profile", &renderProfileIndex, renderProfileNames, IM_ARRAYSIZE(renderProfileNames)))
+    if (ImGui::BeginCombo("Render Profile", packageRenderProfiles[renderProfileIndex].name.c_str()))
     {
-        editableBuildProfile.renderProfile = renderProfileNames[renderProfileIndex];
-        buildSettingsDirty = true;
+        for (int index = 0; index < static_cast<int>(packageRenderProfiles.size()); ++index)
+        {
+            if (ImGui::Selectable(packageRenderProfiles[index].name.c_str(), renderProfileIndex == index))
+            {
+                editableBuildProfile.renderProfile = packageRenderProfiles[index].id;
+                buildSettingsDirty = true;
+            }
+        }
+        ImGui::EndCombo();
     }
     if (ImGui::Checkbox("Copy Assets", &editableBuildProfile.copyAssets))
     {
@@ -8031,7 +8458,7 @@ void Editor::DrawProjectSettingsPanel()
     }
 
     ImGui::Separator();
-    DrawInfoBox("build-settings-note", "Package Behavior", "Packaged builds resolve runtime paths relative to Game.exe, so they remain double-clickable even outside the engine folder.", kMiniInfoColor);
+    DrawInfoBox("build-settings-note", "Package Behavior", "Packaged builds resolve runtime paths relative to Game.exe, so they remain double-clickable even outside the engine folder.", EditorTheme::Color(EditorColorRole::Info));
     ImGui::End();
 }
 

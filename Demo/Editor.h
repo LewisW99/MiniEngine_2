@@ -12,6 +12,10 @@
 #include "../Engine/Scripting/ScriptSystem.h"
 #include "../Engine/Scripting/ScriptTemplates.h"
 #include "EditorGizmoController.h"
+#include "../Engine/Editor/Design/EditorLayout.h"
+#include "../Engine/Editor/Design/EditorTheme.h"
+#include "../Engine/Editor/Design/EditorWorkspace.h"
+#include "../Engine/Editor/Design/VisualGraphEditorModel.h"
 #include "MachineTuning.h"
 #include "PrototypeBuilder.h"
 #include <chrono>
@@ -145,6 +149,11 @@ private:
     void DrawImporterDiagnosticsPanel();
     void DrawProjectHealthPanel();
     void BeginDockSpace();
+    void DrawCommandPalette();
+    void DrawEditorPreferences();
+    void DrawStatusBar();
+    void ApplyLayoutPreset(EditorLayoutPreset preset);
+    void RefreshProjectEditorPreferences();
     void DrawCreateScriptPopup();
     void DrawConsoleWindow();
     void DrawScriptErrorsPanel();
@@ -155,6 +164,7 @@ private:
     void DrawOnboardingPanel();
     void DrawEnvironmentPanel();
     void DrawPostProcessPanel();
+    void DrawRenderProfilesPanel();
     void DrawAddEntityModal();
     void DrawLightingBakeOverlay(const ImVec2& sceneImageMin, const ImVec2& sceneImageMax);
     void PollPackageBuild();
@@ -217,11 +227,39 @@ private:
 
     // Script editor helpers
     void DrawScriptEditor();
+    void DrawVisualScriptingWindow();
+    void DrawGraphDiagnosticsWindow();
+    bool OpenVisualGraph(const std::string& path);
+    bool SaveVisualGraph();
     void OpenScriptFile(const std::string& path);
     void SaveScript(OpenScript& script);
     ScriptTemplate selectedScriptTemplate = ScriptTemplate::Empty;
 
     std::string pendingScriptInsert;
+
+    struct VisualGraphEditorState
+    {
+        VisualGraphEditorModel model;
+        std::string logicalPath;
+        std::filesystem::path absolutePath;
+        std::string loadError;
+        std::string linkFromNode;
+        std::string linkFromPin;
+        std::string linkFromType = "Exec";
+        std::string draggingNode;
+        std::string draggingComment;
+        ImVec2 dragOffset{};
+        ImVec2 contextGraphPosition{};
+        nlohmann::json clipboard;
+        char search[128]{};
+        char noteText[160] = "Comment";
+        bool loaded = false;
+        bool requestFocus = false;
+        bool openCreatePopup = false;
+        std::uint64_t nextId = 1;
+    } visualGraphEditor;
+    bool showVisualScriptingWindow = true;
+    bool showGraphDiagnosticsWindow = true;
 
     int FindOrOpenScript(const std::string& path);
 
@@ -230,10 +268,13 @@ private:
     bool showBuildSettingsPanel = false;
     bool showEnvironmentPanel = false;
     bool showPostProcessPanel = false;
+    bool showRenderProfilesPanel = false;
     bool showProjectHealthPanel = true;
     bool showScriptErrorsPanel = true;
     bool showMachineTuningPanel = false;
     bool showOnboardingPanel = false;
+    bool showCommandPalette = false;
+    bool showEditorPreferences = false;
     bool machineTuningRunning = false;
     bool machineTuningHasResult = false;
     bool machineTuningRestartRequested = false;
@@ -265,5 +306,15 @@ private:
     PendingSceneAction pendingSceneAction = PendingSceneAction::None;
     std::filesystem::path pendingScenePath;
     std::chrono::steady_clock::time_point lastAutosaveTime{};
+    EditorThemeSettings themeSettings{};
+    EditorLayoutPreset activeLayoutPreset = EditorLayoutPreset::General;
+    bool rebuildDockLayout = true;
+    EditorWorkspace workspace;
+    std::filesystem::path editorPreferencesProject;
+    std::string editorLayoutIniPath;
+    char hierarchySearch[128] = "";
+    char commandSearch[128] = "";
+    int assetTypeFilter = 0;
+    bool assetListView = false;
 
 };

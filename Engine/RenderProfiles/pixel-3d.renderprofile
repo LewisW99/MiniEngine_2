@@ -1,0 +1,48 @@
+{
+  "format": "MiniEngineRenderProfile",
+  "version": 1,
+  "internalResolutionScale": 1.0,
+  "postProcessChain": [
+    "RetroQuantize",
+    "NearestUpscale"
+  ],
+  "fog": false,
+  "texturePolicy": {
+    "mipmaps": false,
+    "linearFiltering": false,
+    "resolutionLimit": 512
+  },
+  "retro": {
+    "width": 320,
+    "height": 180,
+    "upscale": 1,
+    "vertexSnapping": false,
+    "vertexSnapStrength": 1,
+    "affineWarpExperimental": false,
+    "colorQuantization": true,
+    "colorLevels": 64,
+    "orderedDithering": true,
+    "ditherMatrix": 4,
+    "distanceFog": false,
+    "flatShading": false
+  },
+  "id": "pixel-3d",
+  "name": "Pixel 3D",
+  "pipeline": "RetroForward",
+  "quality": "Balanced",
+  "shading": "MetallicRoughnessPBR",
+  "lightLimit": 4,
+  "shadowPolicy": {
+    "cascades": 0,
+    "resolution": 0,
+    "style": "BlobOrNone"
+  },
+  "postProcessing": false,
+  "hdr": false,
+  "cost": "Medium",
+  "colorPolicy": {
+    "output": "sRGB",
+    "hdr": false
+  },
+  "debugOverrides": true
+}

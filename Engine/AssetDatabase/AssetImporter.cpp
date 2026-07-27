@@ -14,6 +14,7 @@
 #include <sstream>
 #include <unordered_set>
 #include <glm/glm.hpp>
+#include <glm/gtc/quaternion.hpp>
 #include "../ProjectContext.h"
 
 namespace
@@ -105,6 +106,23 @@ namespace
         return glm::length(value) > 0.0001f ? glm::normalize(value) : glm::vec3{ 0.0f, 1.0f, 0.0f };
     }
 
+    glm::mat4 ToGlmMatrix(const aiMatrix4x4& value)
+    {
+        glm::mat4 result(1.0f);
+        result[0][0] = value.a1; result[1][0] = value.a2; result[2][0] = value.a3; result[3][0] = value.a4;
+        result[0][1] = value.b1; result[1][1] = value.b2; result[2][1] = value.b3; result[3][1] = value.b4;
+        result[0][2] = value.c1; result[1][2] = value.c2; result[2][2] = value.c3; result[3][2] = value.c4;
+        result[0][3] = value.d1; result[1][3] = value.d2; result[2][3] = value.d3; result[3][3] = value.d4;
+        return result;
+    }
+
+    Mat4 ToEngineMatrix(const aiMatrix4x4& value)
+    {
+        const glm::mat4 source = ToGlmMatrix(value); Mat4 result{};
+        for (int column = 0; column < 4; ++column) for (int row = 0; row < 4; ++row) result.m[column * 4 + row] = source[column][row];
+        return result;
+    }
+
     bool AppendAssimpMesh(
         const aiMesh& sourceMesh,
         const aiMatrix4x4& nodeTransform,
@@ -161,6 +179,47 @@ namespace
 
             mesh.vertices.push_back(vertex);
             vertexRemap[i] = static_cast<std::uint32_t>(mesh.vertices.size() - baseVertex - 1);
+        }
+
+        for (unsigned int boneSourceIndex = 0; boneSourceIndex < sourceMesh.mNumBones; ++boneSourceIndex)
+        {
+            const aiBone* sourceBone = sourceMesh.mBones[boneSourceIndex];
+            if (sourceBone == nullptr) continue;
+            const std::string boneName = sourceBone->mName.C_Str();
+            auto boneIt = std::find(mesh.boneNames.begin(), mesh.boneNames.end(), boneName);
+            std::size_t boneIndex = static_cast<std::size_t>(std::distance(mesh.boneNames.begin(), boneIt));
+            if (boneIt == mesh.boneNames.end())
+            {
+                if (mesh.boneNames.size() >= 64) continue;
+                boneIndex = mesh.boneNames.size();
+                mesh.boneNames.push_back(boneName);
+                mesh.inverseBindPoses.push_back(ToGlmMatrix(sourceBone->mOffsetMatrix));
+            }
+
+            for (unsigned int weightIndex = 0; weightIndex < sourceBone->mNumWeights; ++weightIndex)
+            {
+                const aiVertexWeight& sourceWeight = sourceBone->mWeights[weightIndex];
+                if (static_cast<std::size_t>(sourceWeight.mVertexId) >= vertexRemap.size() || sourceWeight.mWeight <= 0.0f) continue;
+                const std::uint32_t remapped = vertexRemap[sourceWeight.mVertexId];
+                if (remapped == (std::numeric_limits<std::uint32_t>::max)()) continue;
+                Vertex& vertex = mesh.vertices[baseVertex + remapped];
+                for (int slot = 0; slot < 4; ++slot)
+                {
+                    if (vertex.boneIndices[slot] < 0)
+                    {
+                        vertex.boneIndices[slot] = static_cast<int>(boneIndex);
+                        vertex.boneWeights[slot] = sourceWeight.mWeight;
+                        break;
+                    }
+                }
+            }
+        }
+
+        for (std::size_t vertexIndex = baseVertex; vertexIndex < mesh.vertices.size(); ++vertexIndex)
+        {
+            Vertex& vertex = mesh.vertices[vertexIndex];
+            const float weightSum = vertex.boneWeights.x + vertex.boneWeights.y + vertex.boneWeights.z + vertex.boneWeights.w;
+            if (weightSum > 0.00001f) vertex.boneWeights /= weightSum;
         }
 
         for (unsigned int i = 0; i < sourceMesh.mNumFaces; ++i)
@@ -401,7 +460,7 @@ MeshData AssetImporter::ImportModel(const std::string& path)
             << ": " << skeletalMeshCount << " skinned mesh(es), "
             << boneCount << " bone(s), "
             << scene->mNumAnimations << " animation clip(s). "
-            << "Current M13 path imports static mesh data and preserves animation metadata for future skeletal playback.";
+            << "Bone weights and inverse-bind metadata were imported for the GPU skinning path; animation clips are exposed through AnimationComponent playback.";
         AddDiagnostic(animationDiagnostic.str());
         std::cout << animationDiagnostic.str() << "\n";
     }
@@ -418,6 +477,107 @@ MeshData AssetImporter::ImportModel(const std::string& path)
     }
 
     return mesh;
+}
+
+std::vector<TransformAnimationClip> AssetImporter::ImportAnimationClips(const std::string& path)
+{
+    std::vector<TransformAnimationClip> clips;
+    const std::filesystem::path resolvedPath = ResolveAssetPath(path);
+    Assimp::Importer importer;
+    const aiScene* scene = importer.ReadFile(resolvedPath.string(), aiProcess_ValidateDataStructure);
+    if (scene == nullptr || !scene->HasAnimations())
+    {
+        SetLastError("[AnimationImporter] No animation clips found: " + resolvedPath.string());
+        return clips;
+    }
+    for (unsigned int animationIndex = 0; animationIndex < scene->mNumAnimations; ++animationIndex)
+    {
+        const aiAnimation* source = scene->mAnimations[animationIndex];
+        if (source == nullptr) continue;
+        const double ticksPerSecond = source->mTicksPerSecond > 0.0 ? source->mTicksPerSecond : 25.0;
+        TransformAnimationClip clip;
+        clip.name = source->mName.length > 0 ? source->mName.C_Str() : "Clip" + std::to_string(animationIndex + 1);
+        clip.duration = static_cast<float>(source->mDuration / ticksPerSecond);
+        const aiNodeAnim* channel = nullptr;
+        if (scene->mRootNode != nullptr)
+        {
+            for (unsigned int channelIndex = 0; channelIndex < source->mNumChannels; ++channelIndex)
+                if (source->mChannels[channelIndex] != nullptr && source->mChannels[channelIndex]->mNodeName == scene->mRootNode->mName)
+                { channel = source->mChannels[channelIndex]; break; }
+        }
+        if (channel == nullptr && source->mNumChannels > 0) channel = source->mChannels[0];
+        if (channel != nullptr)
+        {
+            clip.positionKeys.reserve(channel->mNumPositionKeys);
+            for (unsigned int keyIndex = 0; keyIndex < channel->mNumPositionKeys; ++keyIndex)
+            {
+                const auto& key = channel->mPositionKeys[keyIndex];
+                clip.positionKeys.push_back({static_cast<float>(key.mTime / ticksPerSecond), {key.mValue.x, key.mValue.y, key.mValue.z}});
+            }
+            clip.rotationKeys.reserve(channel->mNumRotationKeys);
+            for (unsigned int keyIndex = 0; keyIndex < channel->mNumRotationKeys; ++keyIndex)
+            {
+                const auto& key = channel->mRotationKeys[keyIndex];
+                const glm::vec3 euler = glm::eulerAngles(glm::quat(key.mValue.w, key.mValue.x, key.mValue.y, key.mValue.z));
+                clip.rotationKeys.push_back({static_cast<float>(key.mTime / ticksPerSecond), {euler.x, euler.y, euler.z}});
+            }
+            clip.scaleKeys.reserve(channel->mNumScalingKeys);
+            for (unsigned int keyIndex = 0; keyIndex < channel->mNumScalingKeys; ++keyIndex)
+            {
+                const auto& key = channel->mScalingKeys[keyIndex];
+                clip.scaleKeys.push_back({static_cast<float>(key.mTime / ticksPerSecond), {key.mValue.x, key.mValue.y, key.mValue.z}});
+            }
+        }
+        clips.push_back(std::move(clip));
+    }
+    AddDiagnostic("[AnimationImporter] Imported " + std::to_string(clips.size()) + " clip(s) from " + NormalizeProjectRelativePath(resolvedPath));
+    return clips;
+}
+
+bool AssetImporter::ImportSkeletalAnimation(const std::string& path, std::vector<SkeletonBone>& skeleton, std::vector<SkeletalAnimationClip>& clips)
+{
+    skeleton.clear(); clips.clear(); const std::filesystem::path resolvedPath=ResolveAssetPath(path); Assimp::Importer importer;
+    const aiScene* scene=importer.ReadFile(resolvedPath.string(),aiProcess_ValidateDataStructure);
+    if(scene==nullptr||scene->mRootNode==nullptr){SetLastError("[AnimationImporter] Could not load skeleton: "+resolvedPath.string());return false;}
+    std::unordered_map<std::string,int> boneIndices;
+    const auto addMesh=[&](const aiMesh* mesh)
+    {
+        if(mesh==nullptr)return;for(unsigned int index=0;index<mesh->mNumBones;++index)
+        {
+            const aiBone* source=mesh->mBones[index];if(source==nullptr)continue;const std::string name=source->mName.C_Str();
+            if(boneIndices.contains(name))continue;const int boneIndex=static_cast<int>(skeleton.size());boneIndices[name]=boneIndex;
+            SkeletonBone bone;bone.name=name;bone.inverseBindPose=ToEngineMatrix(source->mOffsetMatrix);skeleton.push_back(std::move(bone));
+        }
+    };
+    std::unordered_set<unsigned int> visited;
+    const auto visit=[&](const auto& self,const aiNode* node)->void
+    {
+        if(node==nullptr)return;for(unsigned int index=0;index<node->mNumMeshes;++index)if(node->mMeshes[index]<scene->mNumMeshes){visited.insert(node->mMeshes[index]);addMesh(scene->mMeshes[node->mMeshes[index]]);}
+        for(unsigned int index=0;index<node->mNumChildren;++index)self(self,node->mChildren[index]);
+    };
+    visit(visit,scene->mRootNode);for(unsigned int index=0;index<scene->mNumMeshes;++index)if(!visited.contains(index))addMesh(scene->mMeshes[index]);
+    for(auto& bone:skeleton)
+    {
+        const aiNode* node=scene->mRootNode->FindNode(aiString(bone.name));if(node==nullptr)continue;bone.bindLocalPose=ToEngineMatrix(node->mTransformation);
+        for(const aiNode* parent=node->mParent;parent!=nullptr;parent=parent->mParent)
+        {const auto found=boneIndices.find(parent->mName.C_Str());if(found!=boneIndices.end()){bone.parentIndex=found->second;break;}}
+    }
+    for(unsigned int animationIndex=0;animationIndex<scene->mNumAnimations;++animationIndex)
+    {
+        const aiAnimation* source=scene->mAnimations[animationIndex];if(source==nullptr)continue;const double ticks=source->mTicksPerSecond>0.0?source->mTicksPerSecond:25.0;
+        SkeletalAnimationClip clip;clip.name=source->mName.length>0?source->mName.C_Str():"Clip"+std::to_string(animationIndex+1);clip.duration=static_cast<float>(source->mDuration/ticks);
+        for(unsigned int channelIndex=0;channelIndex<source->mNumChannels;++channelIndex)
+        {
+            const aiNodeAnim* channel=source->mChannels[channelIndex];if(channel==nullptr||!boneIndices.contains(channel->mNodeName.C_Str()))continue;SkeletalBoneTrack track;track.boneName=channel->mNodeName.C_Str();
+            for(unsigned int keyIndex=0;keyIndex<channel->mNumPositionKeys;++keyIndex){const auto& key=channel->mPositionKeys[keyIndex];track.positionKeys.push_back({static_cast<float>(key.mTime/ticks),{key.mValue.x,key.mValue.y,key.mValue.z}});}
+            for(unsigned int keyIndex=0;keyIndex<channel->mNumRotationKeys;++keyIndex){const auto& key=channel->mRotationKeys[keyIndex];track.rotationKeys.push_back({static_cast<float>(key.mTime/ticks),glm::quat(key.mValue.w,key.mValue.x,key.mValue.y,key.mValue.z)});}
+            for(unsigned int keyIndex=0;keyIndex<channel->mNumScalingKeys;++keyIndex){const auto& key=channel->mScalingKeys[keyIndex];track.scaleKeys.push_back({static_cast<float>(key.mTime/ticks),{key.mValue.x,key.mValue.y,key.mValue.z}});}
+            clip.tracks.push_back(std::move(track));
+        }
+        clips.push_back(std::move(clip));
+    }
+    if(skeleton.empty()){SetLastError("[AnimationImporter] Model has no deform bones: "+resolvedPath.string());return false;}
+    AddDiagnostic("[AnimationImporter] Imported "+std::to_string(skeleton.size())+" bones and "+std::to_string(clips.size())+" skeletal clip(s)");return true;
 }
 
 bool AssetImporter::ImportModelAsset(const std::string& path)

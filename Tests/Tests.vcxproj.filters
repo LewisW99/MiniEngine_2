@@ -18,6 +18,11 @@
     <ClCompile Include="AllocatorTests.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
+    <ClCompile Include="Phase7And8Tests.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="Phase11And12Tests.cpp"><Filter>Source Files</Filter></ClCompile>
+    <ClCompile Include="Phase13And14Tests.cpp"><Filter>Source Files</Filter></ClCompile>
     <ClCompile Include="TestHarness.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
@@ -26,6 +31,11 @@
     <ClInclude Include="AllocatorTests.h">
       <Filter>Header Files</Filter>
     </ClInclude>
+    <ClInclude Include="Phase7And8Tests.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="Phase11And12Tests.h"><Filter>Header Files</Filter></ClInclude>
+    <ClInclude Include="Phase13And14Tests.h"><Filter>Header Files</Filter></ClInclude>
     <ClInclude Include="TestHarness.h">
       <Filter>Header Files</Filter>
     </ClInclude>

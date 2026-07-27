@@ -1,0 +1,50 @@
+{
+  "format": "MiniEngineVisualGraph",
+  "version": 2,
+  "guid": "f119-add-score",
+  "kind": "Function",
+  "variables": [
+    {
+      "name": "amount",
+      "type": "Int",
+      "default": 1
+    },
+    {
+      "name": "score",
+      "type": "Int",
+      "default": 0
+    }
+  ],
+  "nodes": [
+    {
+      "guid": "entry",
+      "type": "Event.Custom",
+      "event": "AddScore",
+      "next": "add"
+    },
+    {
+      "guid": "add",
+      "type": "Math.Add",
+      "inputs": {
+        "a": {
+          "variable": "score"
+        },
+        "b": {
+          "variable": "amount"
+        },
+        "target": "score"
+      },
+      "next": "return"
+    },
+    {
+      "guid": "return",
+      "type": "Function.Return"
+    }
+  ],
+  "links": [],
+  "dependencies": [],
+  "compileSettings": {
+    "instructionBudget": 1000,
+    "debugSourceMap": true
+  }
+}

@@ -1,9 +1,12 @@
 #pragma once
 
+#include <algorithm>
 #include <string>
+#include "Components/AnimationComponent.h"
 #include "Components/LightComponent.h"
 #include "Components/MaterialComponent.h"
 #include "Components/MeshComponent.h"
+#include "Components/StaticSceneComponent.h"
 #include "Components/ColliderComponent.h"
 #include "Components/NavWaypointComponent.h"
 #include "ECS/ComponentManager.h"
@@ -11,12 +14,17 @@
 #include "Math/MathConversions.h"
 #include "Rendering/Camera.h"
 #include "Rendering/RenderTypes.h"
+#include "Rendering/RenderFoundation.h"
+#include "Rendering/RenderProfileAsset.h"
+#include "Rendering/PostProcessPipeline.h"
+#include "Lighting/RuntimeLighting.h"
 #include "Shader.h"
 #include "TransformSystem.h"
 #include <glm/glm.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtc/type_ptr.hpp>
 #include <utility>
+#include <unordered_map>
 
 class Renderer
 {
@@ -33,7 +41,11 @@ public:
         Unlit,
         ReflectionsDebug,
         Wireframe,
-        NormalsDebug
+        NormalsDebug,
+        OverdrawDebug,
+        VertexDensityDebug,
+        TextureResolutionDebug,
+        ColorBandDebug
     };
 
     struct RenderStats
@@ -44,6 +56,14 @@ public:
         uint32_t visibleMeshCount = 0;
         uint32_t textureBinds = 0;
         uint32_t materialSwitches = 0;
+        uint32_t stateChanges = 0;
+        uint32_t consideredLights = 0;
+        uint32_t selectedLights = 0;
+        uint32_t rangeCulledLights = 0;
+        uint32_t frustumCulledLights = 0;
+        uint32_t budgetCulledLights = 0;
+        uint32_t shadowAtlasSlices = 0;
+        std::uint64_t uploadBytes = 0;
         int renderTargetWidth = 0;
         int renderTargetHeight = 0;
         bool gpuTimingAvailable = false;
@@ -68,8 +88,13 @@ public:
         bool colorBanding = true;
         bool orderedDithering = true;
         bool distanceFog = false;
+        bool flatShading = false;
         float vertexSnapStrength = 1.0f;
         int colorLevels = 32;
+        int ditherMatrix = 4;
+        int shadingModel = 0;
+        int upscaleMode = 1;
+        int textureResolutionLimit = 256;
         float fogStart = 12.0f;
         float fogEnd = 45.0f;
         glm::vec3 fogColor{ 0.18f, 0.18f, 0.2f };
@@ -112,10 +137,23 @@ public:
         int height);
     void DrawRenderable(const TransformComponent& transform,
         const MeshComponent& mesh,
-        const MaterialComponent* material);
+        const MaterialComponent* material,
+        const StaticSceneComponent* staticScene = nullptr,
+        const AnimationComponent* animation = nullptr);
 
     GLuint GetSceneTextureID() const { return m_SceneTexture.id; }
     const RenderStats& GetStats() const { return m_Stats; }
+    const RenderDeviceCapabilities& GetCapabilities() const { return m_Capabilities; }
+    const RenderGraph& GetRenderGraph() const { return m_RenderGraph; }
+    const RenderFrameSnapshot& GetFrameSnapshot() const { return m_FrameSnapshot; }
+    bool ApplyRenderProfile(const RenderProfileAsset& profile, std::string* errorOut = nullptr);
+    const RenderProfileAsset& GetActiveRenderProfile() const { return m_ActiveRenderProfile; }
+    void SetDynamicResolutionScale(float scale) { m_ActiveRenderProfile.internalResolutionScale = std::clamp(scale, 0.25f, 2.0f); }
+    void SetParticleBudget(std::size_t count) { m_ParticleBudget = std::max<std::size_t>(1, count); }
+    const RuntimeLightingFrame& GetLightingFrame() const { return m_LightingFrame; }
+    const std::vector<PostProcessPass>& GetPostProcessPasses() const { return m_PostProcessPasses; }
+    const ResolvedPostProcess& GetResolvedPostProcess() const { return m_ResolvedPost; }
+    GLuint GetShadowAtlasTextureID() const { return m_ShadowAtlasTexture.id; }
 
 private:
     struct UniformLocations
@@ -128,9 +166,32 @@ private:
         GLint shininess = -1;
         GLint lightDir = -1;
         GLint lightColor = -1;
+        GLint lightCount = -1;
+        GLint lightPositionType = -1;
+        GLint lightDirectionRange = -1;
+        GLint lightColorIntensity = -1;
+        GLint lightSpotAngles = -1;
+        GLint ambientColor = -1;
         GLint cameraPos = -1;
         GLint useTexture = -1;
         GLint albedoTexture = -1;
+        GLint normalTexture = -1;
+        GLint roughnessTexture = -1;
+        GLint metallicTexture = -1;
+        GLint ambientOcclusionTexture = -1;
+        GLint emissionTexture = -1;
+        GLint environmentTexture = -1;
+        GLint useEnvironmentMap = -1;
+        GLint useNormalMap = -1;
+        GLint useRoughnessMap = -1;
+        GLint useMetallicMap = -1;
+        GLint useAmbientOcclusionMap = -1;
+        GLint useEmissionMap = -1;
+        GLint roughness = -1;
+        GLint metallic = -1;
+        GLint ambientOcclusion = -1;
+        GLint emissionStrength = -1;
+        GLint blendMode = -1;
         GLint materialTiling = -1;
         GLint materialOffset = -1;
         GLint opacity = -1;
@@ -146,6 +207,23 @@ private:
         GLint fogStart = -1;
         GLint fogEnd = -1;
         GLint fogColor = -1;
+        GLint affineWarp = -1;
+        GLint ditherMatrix = -1;
+        GLint shadingModel = -1;
+        GLint flatShading = -1;
+        GLint useLightmap = -1;
+        GLint lightmapTexture = -1;
+        GLint lightmapUvScale = -1;
+        GLint lightmapUvOffset = -1;
+        GLint bakedLighting = -1;
+        GLint shadowAtlas = -1;
+        GLint shadowCount = -1;
+        GLint shadowMatrices = -1;
+        GLint shadowRects = -1;
+        GLint shadowMeta = -1;
+        GLint skinningEnabled = -1;
+        GLint bones = -1;
+        GLint shadowFilter = -1;
     };
 
     struct PostUniformLocations
@@ -162,6 +240,18 @@ private:
         GLint colorBanding = -1;
         GLint orderedDithering = -1;
         GLint colorLevels = -1;
+        GLint toneMapping = -1;
+        GLint bloomEnabled = -1;
+        GLint bloomIntensity = -1;
+        GLint bloomThreshold = -1;
+        GLint bloomSoftKnee = -1;
+        GLint bloomLevels = -1;
+        GLint fxaa = -1;
+        GLint inverseResolution = -1;
+        GLint lutTexture = -1;
+        GLint useLut = -1;
+        GLint lutIntensity = -1;
+        GLint lutSize = -1;
     };
 
     struct DebugUniformLocations
@@ -176,23 +266,15 @@ private:
         GLint viewProj = -1;
     };
 
-    struct PostProcessSettings
+    struct ShadowUniformLocations
     {
-        bool enabled = true;
-        float gamma = 2.2f;
-        float exposure = 1.0f;
-        float contrast = 1.0f;
-        float saturation = 1.0f;
-        bool vignette = true;
-        float vignetteStrength = 0.25f;
-        float chromaticAberration = 0.0f;
+        GLint model = -1;
+        GLint lightViewProj = -1;
+        GLint skinningEnabled = -1;
+        GLint bones = -1;
     };
 
-    struct LightState
-    {
-        glm::vec3 direction{ 0.0f, -1.0f, 0.0f };
-        glm::vec3 color{ 1.0f, 1.0f, 1.0f };
-    };
+    using PostProcessSettings = ResolvedPostProcess;
 
     struct GLFramebuffer
     {
@@ -475,7 +557,18 @@ private:
         glm::vec2 offset{ 0.0f, 0.0f };
         float specular = 0.0f;
         float shininess = 0.0f;
+        float roughness = 0.5f;
+        float metallic = 0.0f;
+        float ambientOcclusion = 1.0f;
+        float emissionStrength = 0.0f;
         float opacity = 1.0f;
+        MaterialBlendMode blendMode = MaterialBlendMode::Opaque;
+        bool twoSided = false;
+        std::string normalTexture;
+        std::string roughnessTexture;
+        std::string metallicTexture;
+        std::string ambientOcclusionTexture;
+        std::string emissionTexture;
         ViewMode viewMode = ViewMode::Lit;
     };
 
@@ -483,9 +576,11 @@ private:
     Shader debugShader;
     Shader postShader;
     Shader particleShader;
+    Shader shadowShader;
     UniformLocations uniforms{};
     DebugUniformLocations debugUniforms{};
     ParticleUniformLocations particleUniforms{};
+    ShadowUniformLocations shadowUniforms{};
     PostUniformLocations postUniforms{};
     GLFramebuffer m_FBO;
     GLTexture m_SceneTexture;
@@ -493,6 +588,8 @@ private:
     GLFramebuffer m_RetroFBO;
     GLTexture m_RetroTexture;
     GLRenderbuffer m_RetroRBO;
+    GLFramebuffer m_ShadowAtlasFBO;
+    GLTexture m_ShadowAtlasTexture;
     GLuint m_CurrentTexture = 0;
     GLuint m_ActiveFramebuffer = 0;
     GLVertexArray m_PostQuadVao;
@@ -503,24 +600,52 @@ private:
     GLBuffer m_ParticleVbo;
     GLQuery m_GpuFrameQuery;
     glm::mat4 m_CurrentViewProj{ 1.0f };
+    glm::vec3 m_CurrentCameraPosition{ 0.0f };
+    float m_CurrentCameraFarPlane = 1000.0f;
+    RenderDeviceCapabilities m_Capabilities{};
+    RenderGraph m_RenderGraph{};
+    RenderProfileAsset m_ActiveRenderProfile{};
+    RenderFrameSnapshot m_FrameSnapshot{};
     RenderStats m_Stats{};
     PostProcessSettings m_ResolvedPost{};
+    std::vector<PostProcessPass> m_PostProcessPasses;
+    RuntimeLightingFrame m_LightingFrame{};
+    static constexpr std::size_t MaximumShadowSlices = 16;
+    std::array<glm::mat4, MaximumShadowSlices> m_ShadowMatrices{};
+    std::array<glm::vec4, MaximumShadowSlices> m_ShadowRects{};
+    std::array<glm::vec4, MaximumShadowSlices> m_ShadowMeta{};
+    std::array<GLint, MaximumShadowSlices> m_ShadowFilters{};
+    std::size_t m_ShadowSliceCount = 0;
+    std::unordered_map<EntityKey, std::uint64_t> m_StaticShadowCache;
+    std::uint64_t m_ShadowLayoutHash = 0;
+    glm::vec3 m_CurrentAmbientColor{ 0.18f, 0.20f, 0.24f };
+    glm::vec3 m_CurrentSkyColor{ 0.10f, 0.12f, 0.25f };
+    glm::vec3 m_CurrentFogColor{ 0.18f, 0.18f, 0.20f };
+    std::string m_CurrentEnvironmentTexture;
+    float m_CurrentFogStart = 12.0f;
+    float m_CurrentFogEnd = 45.0f;
+    bool m_CurrentFogEnabled = false;
     MaterialSignature m_CurrentMaterialSignature{};
     int m_FramebufferWidth = 0;
     int m_FramebufferHeight = 0;
     int m_RetroWidth = 0;
     int m_RetroHeight = 0;
+    int m_ShadowAtlasExtent = 0;
     bool m_IsInitialized = false;
     bool m_GpuTimingSupported = false;
     bool m_GpuQueryActive = false;
     bool m_GpuQueryPending = false;
     double m_LastGpuFrameTimeMs = 0.0;
+    std::size_t m_ParticleBudget = 4096;
 
     void EnsureFramebufferSize(int width, int height);
     void EnsureRetroFramebufferSize(int width, int height);
+    void EnsureShadowAtlasSize(int extent);
+    void RenderShadowAtlas(const EntityManager& entities, const ComponentManager& comps, const Camera& cam);
     void BeginFrame(GLuint framebuffer, int width, int height);
     void SetupCamera(const Camera& cam, bool drawEditorGrid);
     void ResolvePostProcessVolumes(const EntityManager& entities, const ComponentManager& comps, const Camera& cam);
+    void ResolveEnvironment(const EntityManager& entities, const ComponentManager& comps);
     void DrawEditorGrid(const Camera& cam);
     void SetupLighting(const EntityManager& entities, const ComponentManager& comps, const Camera& cam);
     void RenderScene(const EntityManager& entities, const ComponentManager& comps, Entity selectedEntity = {}, bool drawDebugOverlays = true);
@@ -536,7 +661,6 @@ private:
     bool IsRetroActive() const;
     bool IsMaterialSwitch(const MaterialComponent& material, bool usingTexture, GLuint textureId) const;
     void StoreMaterialSignature(const MaterialComponent& material, bool usingTexture, GLuint textureId);
-    LightState ResolveLight(const EntityManager& entities, const ComponentManager& comps) const;
     static glm::mat4 BuildModelMatrix(const TransformComponent& transform);
     static MaterialComponent DefaultMaterial();
 };

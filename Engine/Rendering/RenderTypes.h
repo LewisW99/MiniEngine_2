@@ -12,6 +12,8 @@ struct Vertex
     glm::vec3 position{ 0.0f, 0.0f, 0.0f };
     glm::vec3 normal{ 0.0f, 1.0f, 0.0f };
     glm::vec2 uv{ 0.0f, 0.0f };
+    glm::ivec4 boneIndices{ -1, -1, -1, -1 };
+    glm::vec4 boneWeights{ 0.0f, 0.0f, 0.0f, 0.0f };
 };
 
 struct MeshData
@@ -27,6 +29,8 @@ struct MeshData
     std::vector<Vertex> vertices;
     std::vector<std::uint32_t> indices;
     std::vector<SubMesh> subMeshes;
+    std::vector<std::string> boneNames;
+    std::vector<glm::mat4> inverseBindPoses;
 
     bool IsValid() const
     {
@@ -40,6 +44,8 @@ struct Mesh
     GLuint vbo = 0;
     GLuint ebo = 0;
     GLsizei indexCount = 0;
+    std::vector<std::string> boneNames;
+    std::vector<glm::mat4> inverseBindPoses;
 
     Mesh() = default;
     ~Mesh()
@@ -64,6 +70,8 @@ struct Mesh
             vbo = std::exchange(other.vbo, 0);
             ebo = std::exchange(other.ebo, 0);
             indexCount = std::exchange(other.indexCount, 0);
+            boneNames = std::move(other.boneNames);
+            inverseBindPoses = std::move(other.inverseBindPoses);
         }
 
         return *this;

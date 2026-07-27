@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "guid": "7c341f75-57e0-431c-9b72-1ae4d843f31a",
+  "type": "Script",
+  "importerVersion": 1,
+  "settingsHash": "sample-default-v1",
+  "importSettings": {},
+  "dependencies": [],
+  "outputs": ["Data/7c341f75-57e0-431c-9b72-1ae4d843f31a.cooked"]
+}

@@ -1,5 +1,7 @@
 # Lua API Reference
 
+> Lua 2.0 note: the authoritative function list is `ScriptApiRegistry` API v2. Generate an exact project-local reference and EmmyLua stub from **Scripts > Generate Lua API Docs / Stubs**. Lifecycle, sandbox, State reload, and package rules are documented in `docs/SCRIPTING_API.md` and `docs/SCRIPTING_SECURITY.md`.
+
 Generated from `Demo/Scripting/ScriptAPI.cpp`. Regenerate with `tools/generate-lua-api-reference.ps1` after changing the editor-facing API registry.
 
 ## Transform

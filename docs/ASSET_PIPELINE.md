@@ -92,3 +92,9 @@ Generated plans, reports, and smoke copies are written under ignored `Build/Repo
 Scenes and prefabs still store project-relative paths as the primary readable value, and new saves also write GUID fallback fields when a `.meta` sidecar exists. Loads remain path-first, then resolve missing paths by scanning metadata GUIDs.
 
 The editor Project Health panel reports duplicate GUIDs, missing asset files, missing scripts, and invalid entity handles.
+
+## RC Cooked Asset Boundary
+
+`MiniAssetWorker.exe` accepts a versioned JSON request and writes structured progress and response JSON. It cooks source assets to versioned `MECOOKED` envelopes under `Cooked/Data`, then atomically publishes `Cooked/cooked_assets.json`. Full source/settings/importer/dependency hashes are used for deterministic cache reuse. Malformed metadata is quarantined and reported; requests support a cancellation marker and timeout.
+
+The in-memory asset database now builds GUID and reverse-dependency lookups, reports missing/duplicate/cyclic relationships, and leaves unchanged cache artifacts untouched. Metadata version `2` adds `settingsHash` and `outputs`.

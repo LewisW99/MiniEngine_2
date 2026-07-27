@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <iostream>
 #include <vector>
+#include "Components/EnvironmentComponent.h"
 #include "Components/ParticleEffectComponent.h"
 #include "Components/Physics/PhysicsComponent.h"
 #include "Components/PostProcessVolumeComponent.h"
@@ -84,6 +85,19 @@ namespace
         static const auto start = std::chrono::steady_clock::now();
         return std::chrono::duration<float>(std::chrono::steady_clock::now() - start).count();
     }
+
+    void __stdcall MiniEngineGlDebugCallback(GLenum, GLenum type, GLuint id, GLenum severity,
+        GLsizei, const GLchar* message, const void*)
+    {
+        if (severity == GL_DEBUG_SEVERITY_NOTIFICATION) return;
+        std::cerr << "[OpenGL] id=" << id << " type=" << type << " severity=" << severity
+            << ": " << (message != nullptr ? message : "unknown") << "\n";
+    }
+
+    void LabelGlObject(const GLenum identifier, const GLuint object, const char* label)
+    {
+        if (object != 0 && GLEW_KHR_debug) glObjectLabel(identifier, object, -1, label);
+    }
 }
 
 Renderer::~Renderer()
@@ -93,298 +107,29 @@ Renderer::~Renderer()
 
 void Renderer::Init()
 {
-    const char* vs = R"(
-        #version 330 core
-        layout (location = 0) in vec3 aPos;
-        layout (location = 1) in vec3 aNormal;
-        layout (location = 2) in vec2 aUV;
+    if (!shader.CompileFiles("scene.vert", "scene.frag"))
+    {
+        throw std::runtime_error("Failed to load shader sources: " + shader.LastDiagnostic());
+    }
 
-        uniform mat4 u_Model;
-        uniform mat4 u_ViewProj;
-        uniform bool u_RetroEnabled;
-        uniform bool u_VertexSnapping;
-        uniform float u_VertexSnapStrength;
-        uniform vec2 u_InternalResolution;
+    if (!debugShader.CompileFiles("debug.vert", "debug.frag"))
+    {
+        throw std::runtime_error("Failed to load debugShader sources: " + debugShader.LastDiagnostic());
+    }
 
-        out vec3 vNormal;
-        out vec3 vWorldPos;
-        out vec2 vUV;
+    if (!particleShader.CompileFiles("particle.vert", "particle.frag"))
+    {
+        throw std::runtime_error("Failed to load particleShader sources: " + particleShader.LastDiagnostic());
+    }
 
-        void main()
-        {
-            mat3 normalMatrix = transpose(inverse(mat3(u_Model)));
-            vNormal = normalMatrix * aNormal;
-
-            vec4 worldPos = u_Model * vec4(aPos, 1.0);
-            vWorldPos = worldPos.xyz;
-            vUV = aUV;
-
-            vec4 clipPos = u_ViewProj * worldPos;
-            if (u_RetroEnabled && u_VertexSnapping && clipPos.w != 0.0)
-            {
-                vec2 ndc = clipPos.xy / clipPos.w;
-                vec2 snapScale = max(u_InternalResolution / max(u_VertexSnapStrength, 0.001), vec2(1.0));
-                ndc = floor(ndc * snapScale) / snapScale;
-                clipPos.xy = ndc * clipPos.w;
-            }
-
-            gl_Position = clipPos;
-        }
-    )";
-
-    const char* fs = R"(
-        #version 330 core
-
-        in vec3 vNormal;
-        in vec3 vWorldPos;
-        in vec2 vUV;
-
-        uniform vec3 u_Albedo;
-        uniform vec3 u_Tint;
-        uniform float u_Specular;
-        uniform float u_Shininess;
-        uniform vec3 u_LightDir;
-        uniform vec3 u_LightColor;
-        uniform vec3 u_CameraPos;
-        uniform bool u_UseTexture;
-        uniform sampler2D u_AlbedoTex;
-        uniform vec2 u_MaterialTiling;
-        uniform vec2 u_MaterialOffset;
-        uniform float u_Opacity;
-        uniform int u_RenderMode;
-        uniform bool u_RetroEnabled;
-        uniform bool u_ColorBanding;
-        uniform bool u_OrderedDithering;
-        uniform int u_ColorLevels;
-        uniform bool u_DistanceFog;
-        uniform float u_FogStart;
-        uniform float u_FogEnd;
-        uniform vec3 u_FogColor;
-
-        out vec4 FragColor;
-
-        float Bayer4(vec2 fragCoord)
-        {
-            int x = int(mod(fragCoord.x, 4.0));
-            int y = int(mod(fragCoord.y, 4.0));
-            int index = y * 4 + x;
-            float values[16] = float[16](
-                 0.0,  8.0,  2.0, 10.0,
-                12.0,  4.0, 14.0,  6.0,
-                 3.0, 11.0,  1.0,  9.0,
-                15.0,  7.0, 13.0,  5.0
-            );
-            return (values[index] / 16.0) - 0.5;
-        }
-
-        void main()
-        {
-            vec2 materialUv = vUV * u_MaterialTiling + u_MaterialOffset;
-            vec3 baseColor = u_UseTexture
-                ? texture(u_AlbedoTex, materialUv).rgb
-                : u_Albedo;
-            baseColor *= u_Tint;
-
-            vec3 N = normalize(vNormal);
-            vec3 L = normalize(-u_LightDir);
-            vec3 V = normalize(u_CameraPos - vWorldPos);
-            vec3 H = normalize(L + V);
-
-            if (u_RenderMode == 1)
-            {
-                FragColor = vec4(baseColor, 1.0);
-                return;
-            }
-
-            if (u_RenderMode == 2)
-            {
-                vec3 reflected = reflect(-V, N);
-                FragColor = vec4(abs(reflected), 1.0);
-                return;
-            }
-
-            if (u_RenderMode == 4)
-            {
-                FragColor = vec4(normalize(N) * 0.5 + 0.5, 1.0);
-                return;
-            }
-
-            float diffuse = max(dot(N, L), 0.0);
-            float spec = pow(max(dot(N, H), 0.0), u_Shininess);
-            vec3 specular = u_Specular * spec * u_LightColor;
-            float ambient = 0.25;
-
-            vec3 color = baseColor * (ambient + diffuse) + specular;
-            if (u_RetroEnabled && u_DistanceFog)
-            {
-                float fogRange = max(u_FogEnd - u_FogStart, 0.001);
-                float fogAmount = clamp((distance(u_CameraPos, vWorldPos) - u_FogStart) / fogRange, 0.0, 1.0);
-                color = mix(color, u_FogColor, fogAmount);
-            }
-
-            if (u_RetroEnabled && u_ColorBanding)
-            {
-                float levels = float(max(u_ColorLevels, 2));
-                if (u_OrderedDithering)
-                {
-                    color += Bayer4(gl_FragCoord.xy) / levels;
-                }
-                color = floor(clamp(color, 0.0, 1.0) * levels) / levels;
-            }
-            color = pow(color, vec3(1.0 / 2.2));
-
-            FragColor = vec4(color, clamp(u_Opacity, 0.0, 1.0));
-        }
-    )";
-
-    shader.Compile(vs, fs);
-
-    const char* debugVs = R"(
-        #version 330 core
-        layout (location = 0) in vec3 aPos;
-
-        uniform mat4 u_Model;
-        uniform mat4 u_ViewProj;
-
-        void main()
-        {
-            gl_Position = u_ViewProj * u_Model * vec4(aPos, 1.0);
-        }
-    )";
-
-    const char* debugFs = R"(
-        #version 330 core
-
-        uniform vec3 u_Color;
-
-        out vec4 FragColor;
-
-        void main()
-        {
-            FragColor = vec4(u_Color, 1.0);
-        }
-    )";
-
-    debugShader.Compile(debugVs, debugFs);
-
-    const char* particleVs = R"(
-        #version 330 core
-        layout (location = 0) in vec3 aPos;
-        layout (location = 1) in vec4 aColor;
-        layout (location = 2) in float aSize;
-
-        uniform mat4 u_ViewProj;
-
-        out vec4 vColor;
-
-        void main()
-        {
-            vColor = aColor;
-            gl_Position = u_ViewProj * vec4(aPos, 1.0);
-            gl_PointSize = max(aSize, 1.0);
-        }
-    )";
-
-    const char* particleFs = R"(
-        #version 330 core
-        in vec4 vColor;
-        out vec4 FragColor;
-
-        void main()
-        {
-            vec2 uv = gl_PointCoord * 2.0 - 1.0;
-            float dist = dot(uv, uv);
-            if (dist > 1.0)
-            {
-                discard;
-            }
-
-            float softness = smoothstep(1.0, 0.12, dist);
-            FragColor = vec4(vColor.rgb, vColor.a * softness);
-        }
-    )";
-
-    particleShader.Compile(particleVs, particleFs);
-
-    const char* postVs = R"(
-        #version 330 core
-        layout (location = 0) in vec2 aPos;
-        layout (location = 1) in vec2 aUV;
-        out vec2 vUV;
-        void main()
-        {
-            vUV = aUV;
-            gl_Position = vec4(aPos, 0.0, 1.0);
-        }
-    )";
-
-    const char* postFs = R"(
-        #version 330 core
-        in vec2 vUV;
-        uniform sampler2D u_SceneTexture;
-        uniform float u_Gamma;
-        uniform float u_Exposure;
-        uniform float u_Contrast;
-        uniform float u_Saturation;
-        uniform bool u_Vignette;
-        uniform float u_VignetteStrength;
-        uniform float u_ChromaticAberration;
-        uniform bool u_RetroEnabled;
-        uniform bool u_ColorBanding;
-        uniform bool u_OrderedDithering;
-        uniform int u_ColorLevels;
-        out vec4 FragColor;
-
-        float Bayer4(vec2 fragCoord)
-        {
-            int x = int(mod(fragCoord.x, 4.0));
-            int y = int(mod(fragCoord.y, 4.0));
-            int index = y * 4 + x;
-            float values[16] = float[16](
-                 0.0,  8.0,  2.0, 10.0,
-                12.0,  4.0, 14.0,  6.0,
-                 3.0, 11.0,  1.0,  9.0,
-                15.0,  7.0, 13.0,  5.0
-            );
-            return (values[index] / 16.0) - 0.5;
-        }
-
-        void main()
-        {
-            float chroma = clamp(u_ChromaticAberration, 0.0, 0.03);
-            vec2 chromaOffset = (vUV - 0.5) * chroma;
-            vec3 color;
-            color.r = texture(u_SceneTexture, vUV + chromaOffset).r;
-            color.g = texture(u_SceneTexture, vUV).g;
-            color.b = texture(u_SceneTexture, vUV - chromaOffset).b;
-            color = vec3(1.0) - exp(-color * max(u_Exposure, 0.0001));
-            color = (color - vec3(0.5)) * max(u_Contrast, 0.0) + vec3(0.5);
-            float luminance = dot(color, vec3(0.2126, 0.7152, 0.0722));
-            color = mix(vec3(luminance), color, max(u_Saturation, 0.0));
-
-            if (u_Vignette)
-            {
-                vec2 centered = vUV * 2.0 - 1.0;
-                float vignette = 1.0 - dot(centered, centered) * clamp(u_VignetteStrength, 0.0, 1.5);
-                color *= clamp(vignette, 0.35, 1.0);
-            }
-
-            if (u_RetroEnabled && u_ColorBanding)
-            {
-                float levels = float(max(u_ColorLevels, 2));
-                if (u_OrderedDithering)
-                {
-                    color += Bayer4(gl_FragCoord.xy) / levels;
-                }
-                color = floor(clamp(color, 0.0, 1.0) * levels) / levels;
-            }
-
-            color = pow(max(color, vec3(0.0)), vec3(1.0 / max(u_Gamma, 0.0001)));
-            FragColor = vec4(color, 1.0);
-        }
-    )";
-
-    postShader.Compile(postVs, postFs);
+    if (!postShader.CompileFiles("post.vert", "post.frag"))
+    {
+        throw std::runtime_error("Failed to load postShader sources: " + postShader.LastDiagnostic());
+    }
+    if (!shadowShader.CompileFiles("shadow.vert", "shadow.frag"))
+    {
+        throw std::runtime_error("Failed to load shadowShader sources: " + shadowShader.LastDiagnostic());
+    }
 
     uniforms.model = glGetUniformLocation(shader.id, "u_Model");
     uniforms.viewProj = glGetUniformLocation(shader.id, "u_ViewProj");
@@ -394,9 +139,32 @@ void Renderer::Init()
     uniforms.shininess = glGetUniformLocation(shader.id, "u_Shininess");
     uniforms.lightDir = glGetUniformLocation(shader.id, "u_LightDir");
     uniforms.lightColor = glGetUniformLocation(shader.id, "u_LightColor");
+    uniforms.lightCount = glGetUniformLocation(shader.id, "u_LightCount");
+    uniforms.lightPositionType = glGetUniformLocation(shader.id, "u_LightPositionType[0]");
+    uniforms.lightDirectionRange = glGetUniformLocation(shader.id, "u_LightDirectionRange[0]");
+    uniforms.lightColorIntensity = glGetUniformLocation(shader.id, "u_LightColorIntensity[0]");
+    uniforms.lightSpotAngles = glGetUniformLocation(shader.id, "u_LightSpotAngles[0]");
+    uniforms.ambientColor = glGetUniformLocation(shader.id, "u_AmbientColor");
     uniforms.cameraPos = glGetUniformLocation(shader.id, "u_CameraPos");
     uniforms.useTexture = glGetUniformLocation(shader.id, "u_UseTexture");
     uniforms.albedoTexture = glGetUniformLocation(shader.id, "u_AlbedoTex");
+    uniforms.normalTexture = glGetUniformLocation(shader.id, "u_NormalTex");
+    uniforms.roughnessTexture = glGetUniformLocation(shader.id, "u_RoughnessTex");
+    uniforms.metallicTexture = glGetUniformLocation(shader.id, "u_MetallicTex");
+    uniforms.ambientOcclusionTexture = glGetUniformLocation(shader.id, "u_AmbientOcclusionTex");
+    uniforms.emissionTexture = glGetUniformLocation(shader.id, "u_EmissionTex");
+    uniforms.environmentTexture = glGetUniformLocation(shader.id, "u_EnvironmentTex");
+    uniforms.useEnvironmentMap = glGetUniformLocation(shader.id, "u_UseEnvironmentMap");
+    uniforms.useNormalMap = glGetUniformLocation(shader.id, "u_UseNormalMap");
+    uniforms.useRoughnessMap = glGetUniformLocation(shader.id, "u_UseRoughnessMap");
+    uniforms.useMetallicMap = glGetUniformLocation(shader.id, "u_UseMetallicMap");
+    uniforms.useAmbientOcclusionMap = glGetUniformLocation(shader.id, "u_UseAmbientOcclusionMap");
+    uniforms.useEmissionMap = glGetUniformLocation(shader.id, "u_UseEmissionMap");
+    uniforms.roughness = glGetUniformLocation(shader.id, "u_Roughness");
+    uniforms.metallic = glGetUniformLocation(shader.id, "u_Metallic");
+    uniforms.ambientOcclusion = glGetUniformLocation(shader.id, "u_AmbientOcclusion");
+    uniforms.emissionStrength = glGetUniformLocation(shader.id, "u_EmissionStrength");
+    uniforms.blendMode = glGetUniformLocation(shader.id, "u_BlendMode");
     uniforms.materialTiling = glGetUniformLocation(shader.id, "u_MaterialTiling");
     uniforms.materialOffset = glGetUniformLocation(shader.id, "u_MaterialOffset");
     uniforms.opacity = glGetUniformLocation(shader.id, "u_Opacity");
@@ -412,10 +180,31 @@ void Renderer::Init()
     uniforms.fogStart = glGetUniformLocation(shader.id, "u_FogStart");
     uniforms.fogEnd = glGetUniformLocation(shader.id, "u_FogEnd");
     uniforms.fogColor = glGetUniformLocation(shader.id, "u_FogColor");
+    uniforms.affineWarp = glGetUniformLocation(shader.id, "u_AffineWarp");
+    uniforms.ditherMatrix = glGetUniformLocation(shader.id, "u_DitherMatrix");
+    uniforms.shadingModel = glGetUniformLocation(shader.id, "u_ShadingModel");
+    uniforms.flatShading = glGetUniformLocation(shader.id, "u_FlatShading");
+    uniforms.useLightmap = glGetUniformLocation(shader.id, "u_UseLightmap");
+    uniforms.lightmapTexture = glGetUniformLocation(shader.id, "u_LightmapTex");
+    uniforms.lightmapUvScale = glGetUniformLocation(shader.id, "u_LightmapUvScale");
+    uniforms.lightmapUvOffset = glGetUniformLocation(shader.id, "u_LightmapUvOffset");
+    uniforms.bakedLighting = glGetUniformLocation(shader.id, "u_BakedLighting");
+    uniforms.shadowAtlas = glGetUniformLocation(shader.id, "u_ShadowAtlas");
+    uniforms.shadowCount = glGetUniformLocation(shader.id, "u_ShadowCount");
+    uniforms.shadowMatrices = glGetUniformLocation(shader.id, "u_ShadowMatrices[0]");
+    uniforms.shadowRects = glGetUniformLocation(shader.id, "u_ShadowRects[0]");
+    uniforms.shadowMeta = glGetUniformLocation(shader.id, "u_ShadowMeta[0]");
+    uniforms.shadowFilter = glGetUniformLocation(shader.id, "u_ShadowFilter[0]");
+    uniforms.skinningEnabled = glGetUniformLocation(shader.id, "u_SkinningEnabled");
+    uniforms.bones = glGetUniformLocation(shader.id, "u_Bones[0]");
     debugUniforms.model = glGetUniformLocation(debugShader.id, "u_Model");
     debugUniforms.viewProj = glGetUniformLocation(debugShader.id, "u_ViewProj");
     debugUniforms.color = glGetUniformLocation(debugShader.id, "u_Color");
     particleUniforms.viewProj = glGetUniformLocation(particleShader.id, "u_ViewProj");
+    shadowUniforms.model = glGetUniformLocation(shadowShader.id, "u_Model");
+    shadowUniforms.lightViewProj = glGetUniformLocation(shadowShader.id, "u_LightViewProj");
+    shadowUniforms.skinningEnabled = glGetUniformLocation(shadowShader.id, "u_SkinningEnabled");
+    shadowUniforms.bones = glGetUniformLocation(shadowShader.id, "u_Bones[0]");
     postUniforms.sceneTexture = glGetUniformLocation(postShader.id, "u_SceneTexture");
     postUniforms.gamma = glGetUniformLocation(postShader.id, "u_Gamma");
     postUniforms.exposure = glGetUniformLocation(postShader.id, "u_Exposure");
@@ -428,11 +217,32 @@ void Renderer::Init()
     postUniforms.colorBanding = glGetUniformLocation(postShader.id, "u_ColorBanding");
     postUniforms.orderedDithering = glGetUniformLocation(postShader.id, "u_OrderedDithering");
     postUniforms.colorLevels = glGetUniformLocation(postShader.id, "u_ColorLevels");
+    postUniforms.toneMapping = glGetUniformLocation(postShader.id, "u_ToneMapping");
+    postUniforms.bloomEnabled = glGetUniformLocation(postShader.id, "u_BloomEnabled");
+    postUniforms.bloomIntensity = glGetUniformLocation(postShader.id, "u_BloomIntensity");
+    postUniforms.bloomThreshold = glGetUniformLocation(postShader.id, "u_BloomThreshold");
+    postUniforms.bloomSoftKnee = glGetUniformLocation(postShader.id, "u_BloomSoftKnee");
+    postUniforms.bloomLevels = glGetUniformLocation(postShader.id, "u_BloomLevels");
+    postUniforms.fxaa = glGetUniformLocation(postShader.id, "u_Fxaa");
+    postUniforms.inverseResolution = glGetUniformLocation(postShader.id, "u_InverseResolution");
+    postUniforms.lutTexture = glGetUniformLocation(postShader.id, "u_LutTexture");
+    postUniforms.useLut = glGetUniformLocation(postShader.id, "u_UseLut");
+    postUniforms.lutIntensity = glGetUniformLocation(postShader.id, "u_LutIntensity");
+    postUniforms.lutSize = glGetUniformLocation(postShader.id, "u_LutSize");
 
     shader.Use();
     glUniform1i(uniforms.albedoTexture, 0);
+    glUniform1i(uniforms.normalTexture, 1);
+    glUniform1i(uniforms.roughnessTexture, 2);
+    glUniform1i(uniforms.metallicTexture, 3);
+    glUniform1i(uniforms.ambientOcclusionTexture, 4);
+    glUniform1i(uniforms.emissionTexture, 5);
+    glUniform1i(uniforms.environmentTexture, 6);
+    glUniform1i(uniforms.lightmapTexture, 7);
+    glUniform1i(uniforms.shadowAtlas, 8);
     postShader.Use();
     glUniform1i(postUniforms.sceneTexture, 0);
+    glUniform1i(postUniforms.lutTexture, 1);
 
     const float quadVertices[] = {
         -1.0f, -1.0f, 0.0f, 0.0f,
@@ -484,8 +294,49 @@ void Renderer::Init()
     glBindVertexArray(0);
 
     m_GpuTimingSupported = (GLEW_VERSION_3_3 || GLEW_ARB_timer_query);
+
+    RenderDeviceCapabilities reported;
+    glGetIntegerv(GL_MAJOR_VERSION, &reported.majorVersion);
+    glGetIntegerv(GL_MINOR_VERSION, &reported.minorVersion);
+    glGetIntegerv(GL_MAX_TEXTURE_SIZE, &reported.maximumTextureSize);
+    glGetIntegerv(GL_MAX_UNIFORM_BLOCK_SIZE, &reported.maximumUniformBufferBytes);
+    glGetIntegerv(GL_MAX_COLOR_ATTACHMENTS, &reported.maximumColorAttachments);
+    reported.multipleRenderTargets = reported.maximumColorAttachments >= 2;
+    reported.floatRenderTargets = GLEW_ARB_texture_float || GLEW_VERSION_3_0;
+    reported.timerQueries = m_GpuTimingSupported;
+    reported.computeShaders = GLEW_VERSION_4_3 || GLEW_ARB_compute_shader;
+    m_Capabilities = RenderDeviceCapabilities::Resolve(reported);
+
+    m_RenderGraph.DeclareResource("ShadowDepth", RenderFormat::Depth24Stencil8);
+    m_RenderGraph.DeclareResource("SceneHdr", RenderFormat::Rgba16Float);
+    m_RenderGraph.DeclareResource("PostProcessed", RenderFormat::Rgba8Srgb);
+    m_RenderGraph.DeclareResource("Backbuffer", RenderFormat::Rgba8Srgb, false);
+    m_RenderGraph.AddPass({ "Shadow", {}, { "ShadowDepth" } });
+    m_RenderGraph.AddPass({ "Opaque", { "ShadowDepth" }, { "SceneHdr" } });
+    m_RenderGraph.AddPass({ "Transparent", { "SceneHdr" }, {} });
+    m_RenderGraph.AddPass({ "DebugSelection", { "SceneHdr" }, {} });
+    m_RenderGraph.AddPass({ "PostProcess", { "SceneHdr" }, { "PostProcessed" } });
+    m_RenderGraph.AddPass({ "UiComposite", { "PostProcessed" }, { "Backbuffer" } });
+    if (!m_RenderGraph.Compile(m_Capabilities))
+        for (const auto& diagnostic : m_RenderGraph.Diagnostics()) std::cerr << "[RenderGraph] " << diagnostic.pass << ": " << diagnostic.message << "\n";
+
+#ifdef _DEBUG
+    if (GLEW_KHR_debug)
+    {
+        glEnable(GL_DEBUG_OUTPUT);
+        glEnable(GL_DEBUG_OUTPUT_SYNCHRONOUS);
+        glDebugMessageCallback(MiniEngineGlDebugCallback, nullptr);
+    }
+#endif
+    LabelGlObject(GL_VERTEX_ARRAY, m_PostQuadVao.id, "MiniEngine.PostProcessQuad.VAO");
+    LabelGlObject(GL_BUFFER, m_PostQuadVbo.id, "MiniEngine.PostProcessQuad.VBO");
+    LabelGlObject(GL_PROGRAM, shader.id, "MiniEngine.Scene.Program");
+    LabelGlObject(GL_PROGRAM, postShader.id, "MiniEngine.PostProcess.Program");
+    std::string profileError;
+    ApplyRenderProfile(*RenderProfileAsset::FindPreset("modern-balanced"), &profileError);
     m_IsInitialized = true;
-    std::cout << "[Renderer] Ready for offscreen rendering.\n";
+    std::cout << "[Renderer] " << m_Capabilities.Report() << "\n";
+    std::cout << "[Renderer] Ready for linear HDR offscreen rendering.\n";
 }
 
 void Renderer::Shutdown()
@@ -497,6 +348,9 @@ void Renderer::Shutdown()
 
     ResourceManager::Clear();
 
+    m_ShadowAtlasTexture.Release();
+    m_ShadowAtlasFBO.Release();
+    shadowShader.Release();
     m_RetroRBO.Release();
     m_RetroTexture.Release();
     m_RetroFBO.Release();
@@ -521,6 +375,10 @@ void Renderer::Shutdown()
     m_FramebufferHeight = 0;
     m_RetroWidth = 0;
     m_RetroHeight = 0;
+    m_ShadowAtlasExtent = 0;
+    m_ShadowSliceCount = 0;
+    m_StaticShadowCache.clear();
+    m_ShadowLayoutHash = 0;
     m_GpuQueryActive = false;
     m_GpuQueryPending = false;
     m_LastGpuFrameTimeMs = 0.0;
@@ -547,7 +405,7 @@ void Renderer::EnsureFramebufferSize(const int width, const int height)
     m_SceneTexture.Ensure();
 
     glBindTexture(GL_TEXTURE_2D, m_SceneTexture);
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB, width, height, 0, GL_RGB, GL_UNSIGNED_BYTE, nullptr);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16F, width, height, 0, GL_RGBA, GL_FLOAT, nullptr);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
     glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, m_SceneTexture, 0);
@@ -559,6 +417,9 @@ void Renderer::EnsureFramebufferSize(const int width, const int height)
     glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, GL_RENDERBUFFER, m_RBO);
     m_FramebufferWidth = width;
     m_FramebufferHeight = height;
+    LabelGlObject(GL_FRAMEBUFFER, m_FBO.id, "MiniEngine.SceneHdr.Framebuffer");
+    LabelGlObject(GL_TEXTURE, m_SceneTexture.id, "MiniEngine.SceneHdr.Color");
+    LabelGlObject(GL_RENDERBUFFER, m_RBO.id, "MiniEngine.SceneHdr.DepthStencil");
 
     if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE)
     {
@@ -614,6 +475,97 @@ void Renderer::EnsureRetroFramebufferSize(const int width, const int height)
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
 }
 
+void Renderer::EnsureShadowAtlasSize(const int extent)
+{
+    if (extent <= 0)
+    {
+        m_ShadowAtlasTexture.Release(); m_ShadowAtlasFBO.Release(); m_ShadowAtlasExtent = 0; return;
+    }
+    if (m_ShadowAtlasTexture.id != 0 && m_ShadowAtlasFBO.id != 0 && m_ShadowAtlasExtent == extent) return;
+    m_ShadowAtlasFBO.Ensure(); m_ShadowAtlasTexture.Ensure();
+    m_StaticShadowCache.clear(); m_ShadowLayoutHash = 0;
+    glBindTexture(GL_TEXTURE_2D, m_ShadowAtlasTexture);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH_COMPONENT24, extent, extent, 0, GL_DEPTH_COMPONENT, GL_FLOAT, nullptr);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST); glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_BORDER); glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_BORDER);
+    const float border[4] = {1.0f,1.0f,1.0f,1.0f}; glTexParameterfv(GL_TEXTURE_2D, GL_TEXTURE_BORDER_COLOR, border);
+    glBindFramebuffer(GL_FRAMEBUFFER, m_ShadowAtlasFBO); glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D, m_ShadowAtlasTexture, 0);
+    glDrawBuffer(GL_NONE); glReadBuffer(GL_NONE); m_ShadowAtlasExtent = extent;
+    LabelGlObject(GL_FRAMEBUFFER, m_ShadowAtlasFBO.id, "MiniEngine.ShadowAtlas.Framebuffer");
+    LabelGlObject(GL_TEXTURE, m_ShadowAtlasTexture.id, "MiniEngine.ShadowAtlas.Depth");
+    if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) std::cerr << "[Renderer] Shadow atlas framebuffer incomplete!\n";
+    glBindFramebuffer(GL_FRAMEBUFFER, m_ActiveFramebuffer);
+}
+
+void Renderer::RenderShadowAtlas(const EntityManager& entities, const ComponentManager& comps, const Camera& cam)
+{
+    m_ShadowSliceCount = 0;
+    EnsureShadowAtlasSize(m_LightingFrame.shadowAtlasSize);
+    if (m_ShadowAtlasExtent <= 0 || m_LightingFrame.shadowAtlas.empty()) return;
+    auto hashBytes=[](std::uint64_t& hash,const void* data,const std::size_t size){const auto* bytes=static_cast<const unsigned char*>(data);for(std::size_t i=0;i<size;++i){hash^=bytes[i];hash*=1099511628211ull;}};
+    std::uint64_t layoutHash=1469598103934665603ull;
+    for(const auto& entry:m_LightingFrame.shadowAtlas){hashBytes(layoutHash,&entry.light,sizeof(entry.light));hashBytes(layoutHash,&entry.x,sizeof(entry.x));hashBytes(layoutHash,&entry.y,sizeof(entry.y));hashBytes(layoutHash,&entry.size,sizeof(entry.size));hashBytes(layoutHash,&entry.cascade,sizeof(entry.cascade));}
+    if(layoutHash!=m_ShadowLayoutHash){m_StaticShadowCache.clear();m_ShadowLayoutHash=layoutHash;}
+    std::uint64_t geometryHash=1469598103934665603ull;
+    for(EntityID id=0;id<entities.GetMaxEntities();++id){const Entity entity=entities.GetEntity(id);if(!entities.IsAlive(entity)||!comps.HasComponent<TransformComponent>(entity)||!comps.HasComponent<MeshComponent>(entity))continue;const auto& transform=comps.GetComponent<TransformComponent>(entity);hashBytes(geometryHash,&entity,sizeof(entity));hashBytes(geometryHash,&transform.position,sizeof(transform.position));hashBytes(geometryHash,&transform.rotation,sizeof(transform.rotation));hashBytes(geometryHash,&transform.scale,sizeof(transform.scale));const auto& path=comps.GetComponent<MeshComponent>(entity).meshPath;hashBytes(geometryHash,path.data(),path.size());if(comps.HasComponent<AnimationComponent>(entity)){const auto& palette=comps.GetComponent<AnimationComponent>(entity).bonePalette;if(!palette.empty())hashBytes(geometryHash,palette.data(),palette.size()*sizeof(Mat4));}}
+    glBindFramebuffer(GL_FRAMEBUFFER, m_ShadowAtlasFBO); glEnable(GL_DEPTH_TEST); glEnable(GL_SCISSOR_TEST); glColorMask(GL_FALSE,GL_FALSE,GL_FALSE,GL_FALSE);
+    glEnable(GL_CULL_FACE); glCullFace(GL_FRONT); shadowShader.Use();
+    for (const ShadowAtlasEntry& entry : m_LightingFrame.shadowAtlas)
+    {
+        if (m_ShadowSliceCount >= MaximumShadowSlices) break;
+        const auto lightIterator = std::find_if(m_LightingFrame.lights.begin(), m_LightingFrame.lights.end(), [&](const RuntimeLight& light){return light.entity==entry.light;});
+        if (lightIterator == m_LightingFrame.lights.end()) continue;
+        const std::size_t lightIndex = static_cast<std::size_t>(std::distance(m_LightingFrame.lights.begin(), lightIterator));
+        const RuntimeLight& light = *lightIterator; glm::mat4 lightViewProj(1.0f);
+        if (light.type == LightType::Directional)
+        {
+            const int cascadeCount = std::max(1, static_cast<int>(std::count_if(m_LightingFrame.shadowAtlas.begin(),m_LightingFrame.shadowAtlas.end(),[&](const ShadowAtlasEntry& value){return value.light==entry.light;})));
+            const float fractions[3]={0.12f,0.35f,1.0f}; const float splitFar=cam.farPlane*fractions[std::clamp(entry.cascade,0,2)];
+            const float splitNear=entry.cascade==0?cam.nearPlane:cam.farPlane*fractions[std::clamp(entry.cascade-1,0,2)];
+            const float radius=std::max(splitFar*0.65f,4.0f); const glm::vec3 center=cam.position+cam.forward*((splitNear+splitFar)*0.5f);
+            const glm::vec3 up=std::abs(glm::dot(light.direction,glm::vec3(0,1,0)))>0.95f?glm::vec3(1,0,0):glm::vec3(0,1,0);
+            const glm::mat4 view=glm::lookAt(center-light.direction*radius*2.0f,center,up);
+            const float texelWorld=(radius*2.0f)/static_cast<float>(std::max(entry.size,1));
+            glm::vec4 lightCenter=view*glm::vec4(center,1.0f);lightCenter.x=std::floor(lightCenter.x/texelWorld)*texelWorld;lightCenter.y=std::floor(lightCenter.y/texelWorld)*texelWorld;
+            const glm::mat4 projection=glm::ortho(-radius-lightCenter.x,radius-lightCenter.x,-radius-lightCenter.y,radius-lightCenter.y,0.1f,radius*5.0f);
+            lightViewProj=projection*view; (void)cascadeCount;
+        }
+        else if (light.type == LightType::Spot)
+        {
+            const glm::vec3 up=std::abs(glm::dot(light.direction,glm::vec3(0,1,0)))>0.95f?glm::vec3(1,0,0):glm::vec3(0,1,0);
+            const float outerDegrees=glm::degrees(std::acos(std::clamp(light.outerCos,-1.0f,1.0f)))*2.0f;
+            lightViewProj=glm::perspective(glm::radians(std::clamp(outerDegrees,1.0f,179.0f)),1.0f,0.05f,std::max(light.range,0.1f))*glm::lookAt(light.position,light.position+light.direction,up);
+        }
+        else continue;
+        std::uint64_t shadowSignature=geometryHash;hashBytes(shadowSignature,&lightViewProj,sizeof(lightViewProj));hashBytes(shadowSignature,&entry.x,sizeof(entry.x));hashBytes(shadowSignature,&entry.y,sizeof(entry.y));hashBytes(shadowSignature,&entry.size,sizeof(entry.size));
+        const EntityKey cacheKey=ToEntityKey(entry.light)^(static_cast<EntityKey>(entry.cascade+1)<<56u);
+        const auto cached=m_StaticShadowCache.find(cacheKey);const bool cacheHit=entry.cached&&light.type==LightType::Spot&&cached!=m_StaticShadowCache.end()&&cached->second==shadowSignature;
+        if(!cacheHit)
+        {
+            glViewport(entry.x,entry.y,entry.size,entry.size);glScissor(entry.x,entry.y,entry.size,entry.size);glClear(GL_DEPTH_BUFFER_BIT);
+            glUniformMatrix4fv(shadowUniforms.lightViewProj,1,GL_FALSE,glm::value_ptr(lightViewProj));
+            for(EntityID id=0;id<entities.GetMaxEntities();++id)
+            {
+                const Entity entity=entities.GetEntity(id);if(!entities.IsAlive(entity)||!comps.HasComponent<TransformComponent>(entity)||!comps.HasComponent<MeshComponent>(entity))continue;
+                const Mesh* mesh=ResourceManager::GetMesh(comps.GetComponent<MeshComponent>(entity).meshPath);if(mesh==nullptr||!mesh->IsValid())continue;
+                const glm::mat4 model=BuildModelMatrix(comps.GetComponent<TransformComponent>(entity));glUniformMatrix4fv(shadowUniforms.model,1,GL_FALSE,glm::value_ptr(model));
+                const AnimationComponent* animation=comps.HasComponent<AnimationComponent>(entity)?&comps.GetComponent<AnimationComponent>(entity):nullptr;
+                const std::size_t boneCount=animation!=nullptr?std::min<std::size_t>(animation->bonePalette.size(),64):0;glUniform1i(shadowUniforms.skinningEnabled,boneCount>0?1:0);
+                if(boneCount>0)glUniformMatrix4fv(shadowUniforms.bones,static_cast<GLsizei>(boneCount),GL_FALSE,animation->bonePalette.front().m);
+                glBindVertexArray(mesh->vao);glDrawElements(GL_TRIANGLES,mesh->indexCount,GL_UNSIGNED_INT,nullptr);
+            }
+            if(entry.cached&&light.type==LightType::Spot)m_StaticShadowCache[cacheKey]=shadowSignature;
+        }
+        const std::size_t slice=m_ShadowSliceCount++;m_ShadowMatrices[slice]=lightViewProj;
+        m_ShadowRects[slice]=glm::vec4(static_cast<float>(entry.x)/m_ShadowAtlasExtent,static_cast<float>(entry.y)/m_ShadowAtlasExtent,static_cast<float>(entry.size)/m_ShadowAtlasExtent,static_cast<float>(entry.size)/m_ShadowAtlasExtent);
+        m_ShadowMeta[slice]=glm::vec4(static_cast<float>(lightIndex),static_cast<float>(entry.cascade),light.shadowBias,light.shadowNormalBias);
+        m_ShadowFilters[slice]=entry.filtering==ShadowMode::Soft?1:0;
+    }
+    glCullFace(GL_BACK);glColorMask(GL_TRUE,GL_TRUE,GL_TRUE,GL_TRUE);glDisable(GL_SCISSOR_TEST);glBindFramebuffer(GL_FRAMEBUFFER,m_ActiveFramebuffer);
+    glViewport(0,0,m_Stats.renderTargetWidth,m_Stats.renderTargetHeight);shader.Use();
+    glUniformMatrix4fv(uniforms.viewProj,1,GL_FALSE,glm::value_ptr(m_CurrentViewProj));glUniform3fv(uniforms.cameraPos,1,glm::value_ptr(cam.position));
+}
+
 void Renderer::RenderToTexture(const EntityManager& entities,
     const ComponentManager& comps,
     const Camera& cam,
@@ -626,10 +578,11 @@ void Renderer::RenderToTexture(const EntityManager& entities,
         return;
     }
 
-    EnsureFramebufferSize(width, height);
+    m_RenderGraph.Resize(static_cast<std::uint32_t>(width), static_cast<std::uint32_t>(height));
     ResolvePostProcessVolumes(entities, comps, cam);
     if (IsRetroActive())
     {
+        EnsureFramebufferSize(width, height);
         const int internalWidth = std::max(retroSettings.internalWidth, 1);
         const int internalHeight = std::max(retroSettings.internalHeight, 1);
         EnsureRetroFramebufferSize(internalWidth, internalHeight);
@@ -652,7 +605,10 @@ void Renderer::RenderToTexture(const EntityManager& entities,
         return;
     }
 
-    BeginFrame(m_FBO, width, height);
+    const int renderWidth = std::max(1, static_cast<int>(std::lround(width * m_ActiveRenderProfile.internalResolutionScale)));
+    const int renderHeight = std::max(1, static_cast<int>(std::lround(height * m_ActiveRenderProfile.internalResolutionScale)));
+    EnsureFramebufferSize(renderWidth, renderHeight);
+    BeginFrame(m_FBO, renderWidth, renderHeight);
     SetupCamera(cam, true);
     SetupLighting(entities, comps, cam);
     RenderScene(entities, comps, selectedEntity);
@@ -687,18 +643,21 @@ void Renderer::RenderToScreen(const EntityManager& entities,
         glBindFramebuffer(GL_DRAW_FRAMEBUFFER, 0);
         glViewport(0, 0, width, height);
         glDisable(GL_DEPTH_TEST);
+        const auto retroViewport = m_ActiveRenderProfile.ResolveViewport(width, height);
         glBlitFramebuffer(
             0, 0, internalWidth, internalHeight,
-            0, 0, width, height,
+            retroViewport[0], retroViewport[1], retroViewport[0] + retroViewport[2], retroViewport[1] + retroViewport[3],
             GL_COLOR_BUFFER_BIT,
             GL_NEAREST);
         glBindFramebuffer(GL_FRAMEBUFFER, 0);
         return;
     }
 
-    EnsureFramebufferSize(width, height);
     ResolvePostProcessVolumes(entities, comps, cam);
-    BeginFrame(m_FBO, width, height);
+    const int renderWidth = std::max(1, static_cast<int>(std::lround(width * m_ActiveRenderProfile.internalResolutionScale)));
+    const int renderHeight = std::max(1, static_cast<int>(std::lround(height * m_ActiveRenderProfile.internalResolutionScale)));
+    EnsureFramebufferSize(renderWidth, renderHeight);
+    BeginFrame(m_FBO, renderWidth, renderHeight);
     SetupCamera(cam, true);
     SetupLighting(entities, comps, cam);
     RenderScene(entities, comps);
@@ -708,7 +667,9 @@ void Renderer::RenderToScreen(const EntityManager& entities,
 
 void Renderer::DrawRenderable(const TransformComponent& transform,
     const MeshComponent& meshComponent,
-    const MaterialComponent* material)
+    const MaterialComponent* material,
+    const StaticSceneComponent* staticScene,
+    const AnimationComponent* animation)
 {
     const Mesh* mesh = ResourceManager::GetMesh(meshComponent.meshPath);
     if (mesh == nullptr || !mesh->IsValid())
@@ -721,6 +682,12 @@ void Renderer::DrawRenderable(const TransformComponent& transform,
     const glm::mat4 model = BuildModelMatrix(transform);
 
     glUniformMatrix4fv(uniforms.model, 1, GL_FALSE, glm::value_ptr(model));
+    const std::size_t boneCount = animation != nullptr ? std::min<std::size_t>(animation->bonePalette.size(), 64) : 0;
+    glUniform1i(uniforms.skinningEnabled, boneCount > 0 ? 1 : 0);
+    if (boneCount > 0)
+    {
+        glUniformMatrix4fv(uniforms.bones, static_cast<GLsizei>(boneCount), GL_FALSE, animation->bonePalette.front().m);
+    }
     glUniform3fv(uniforms.albedo, 1, glm::value_ptr(activeMaterial.albedo));
     glUniform3fv(uniforms.tint, 1, glm::value_ptr(activeMaterial.tint));
     glUniform1f(uniforms.specular, activeMaterial.specular);
@@ -728,12 +695,17 @@ void Renderer::DrawRenderable(const TransformComponent& transform,
     glUniform2fv(uniforms.materialTiling, 1, glm::value_ptr(activeMaterial.tiling));
     glUniform2fv(uniforms.materialOffset, 1, glm::value_ptr(activeMaterial.offset));
     glUniform1f(uniforms.opacity, activeMaterial.opacity);
+    glUniform1f(uniforms.roughness, activeMaterial.roughness);
+    glUniform1f(uniforms.metallic, activeMaterial.metallic);
+    glUniform1f(uniforms.ambientOcclusion, activeMaterial.ambientOcclusion);
+    glUniform1f(uniforms.emissionStrength, activeMaterial.emissionStrength);
+    glUniform1i(uniforms.blendMode, static_cast<int>(activeMaterial.blendMode));
 
     GLuint textureId = 0;
     const bool shouldUseTexture = activeMaterial.useTexture && !activeMaterial.albedoTexture.empty();
     if (shouldUseTexture)
     {
-        textureId = ResourceManager::GetTexture(activeMaterial.albedoTexture);
+        textureId = ResourceManager::GetTexture(activeMaterial.albedoTexture, true);
     }
 
     const bool usingTexture = textureId != 0;
@@ -745,7 +717,8 @@ void Renderer::DrawRenderable(const TransformComponent& transform,
     }
 
     glUniform1i(uniforms.useTexture, usingTexture ? 1 : 0);
-    glUniform1i(uniforms.renderMode, static_cast<int>(viewMode));
+    const ViewMode effectiveViewMode = m_ActiveRenderProfile.allowDebugOverrides ? viewMode : ViewMode::Lit;
+    glUniform1i(uniforms.renderMode, static_cast<int>(effectiveViewMode));
     const bool retroActive = renderProfile == RenderProfile::RetroPSX && retroSettings.enabled;
     glUniform1i(uniforms.retroEnabled, retroActive ? 1 : 0);
     glUniform1i(uniforms.vertexSnapping, retroSettings.vertexSnapping ? 1 : 0);
@@ -757,10 +730,14 @@ void Renderer::DrawRenderable(const TransformComponent& transform,
     glUniform1i(uniforms.colorBanding, retroSettings.colorBanding ? 1 : 0);
     glUniform1i(uniforms.orderedDithering, retroSettings.orderedDithering ? 1 : 0);
     glUniform1i(uniforms.colorLevels, std::max(retroSettings.colorLevels, 2));
-    glUniform1i(uniforms.distanceFog, retroSettings.distanceFog ? 1 : 0);
-    glUniform1f(uniforms.fogStart, retroSettings.fogStart);
-    glUniform1f(uniforms.fogEnd, std::max(retroSettings.fogEnd, retroSettings.fogStart + 0.001f));
-    glUniform3fv(uniforms.fogColor, 1, glm::value_ptr(retroSettings.fogColor));
+    glUniform1i(uniforms.distanceFog, m_CurrentFogEnabled ? 1 : 0);
+    glUniform1i(uniforms.affineWarp, retroSettings.affineTextureWarping ? 1 : 0);
+    glUniform1i(uniforms.ditherMatrix, retroSettings.ditherMatrix);
+    glUniform1i(uniforms.shadingModel, retroActive ? retroSettings.shadingModel : 0);
+    glUniform1i(uniforms.flatShading, retroActive && retroSettings.flatShading ? 1 : 0);
+    glUniform1f(uniforms.fogStart, m_CurrentFogStart);
+    glUniform1f(uniforms.fogEnd, std::max(m_CurrentFogEnd, m_CurrentFogStart + 0.001f));
+    glUniform3fv(uniforms.fogColor, 1, glm::value_ptr(m_CurrentFogColor));
 
     if (usingTexture)
     {
@@ -771,20 +748,14 @@ void Renderer::DrawRenderable(const TransformComponent& transform,
             m_CurrentTexture = textureId;
             ++m_Stats.textureBinds;
 
-            if (retroActive)
-            {
-                const GLint minFilter = retroSettings.disableMipmaps
-                    ? (retroSettings.nearestTextureFiltering ? GL_NEAREST : GL_LINEAR)
-                    : (retroSettings.nearestTextureFiltering ? GL_NEAREST_MIPMAP_NEAREST : GL_LINEAR_MIPMAP_LINEAR);
-                const GLint magFilter = retroSettings.nearestTextureFiltering ? GL_NEAREST : GL_LINEAR;
-                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, minFilter);
-                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, magFilter);
-            }
-            else
-            {
-                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
-                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-            }
+            const bool nearest = !m_ActiveRenderProfile.linearFiltering;
+            const bool noMipmaps = !m_ActiveRenderProfile.mipmaps;
+            const GLint minFilter = noMipmaps
+                ? (nearest ? GL_NEAREST : GL_LINEAR)
+                : (nearest ? GL_NEAREST_MIPMAP_NEAREST : GL_LINEAR_MIPMAP_LINEAR);
+            const GLint magFilter = nearest ? GL_NEAREST : GL_LINEAR;
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, minFilter);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, magFilter);
         }
     }
     else if (m_CurrentTexture != 0)
@@ -794,9 +765,46 @@ void Renderer::DrawRenderable(const TransformComponent& transform,
         ++m_Stats.textureBinds;
     }
 
+    auto bindMaterialMap = [&](const int unit, const std::string& path, const bool enabled, const bool srgb, const GLint useUniform)
+    {
+        const GLuint id = enabled && !path.empty() ? ResourceManager::GetTexture(path, srgb) : 0;
+        glUniform1i(useUniform, id != 0 ? 1 : 0); glActiveTexture(GL_TEXTURE0 + unit); glBindTexture(GL_TEXTURE_2D, id);
+        if (id != 0)
+        {
+            const bool nearest = !m_ActiveRenderProfile.linearFiltering;
+            const bool noMipmaps = !m_ActiveRenderProfile.mipmaps;
+            const GLint minFilter = noMipmaps ? (nearest ? GL_NEAREST : GL_LINEAR) :
+                (nearest ? GL_NEAREST_MIPMAP_NEAREST : GL_LINEAR_MIPMAP_LINEAR);
+            const GLint magFilter = nearest ? GL_NEAREST : GL_LINEAR;
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, minFilter); glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, magFilter); ++m_Stats.textureBinds;
+        }
+    };
+    bindMaterialMap(1, activeMaterial.normalTexture, activeMaterial.useNormalMap, false, uniforms.useNormalMap);
+    bindMaterialMap(2, activeMaterial.roughnessTexture, activeMaterial.useRoughnessMap, false, uniforms.useRoughnessMap);
+    bindMaterialMap(3, activeMaterial.metallicTexture, activeMaterial.useMetallicMap, false, uniforms.useMetallicMap);
+    bindMaterialMap(4, activeMaterial.ambientOcclusionTexture, activeMaterial.useAmbientOcclusionMap, false, uniforms.useAmbientOcclusionMap);
+    bindMaterialMap(5, activeMaterial.emissionTexture, activeMaterial.useEmissionMap, true, uniforms.useEmissionMap);
+    const GLuint environmentTexture = m_CurrentEnvironmentTexture.empty() ? 0 : ResourceManager::GetTexture(m_CurrentEnvironmentTexture, true);
+    glUniform1i(uniforms.useEnvironmentMap, environmentTexture != 0 ? 1 : 0);
+    glActiveTexture(GL_TEXTURE6);
+    glBindTexture(GL_TEXTURE_2D, environmentTexture);
+    if (environmentTexture != 0) ++m_Stats.textureBinds;
+    const bool useLightmap = staticScene != nullptr && staticScene->receiveLightmap && !staticScene->lightmapPath.empty();
+    const GLuint lightmapTexture = useLightmap ? ResourceManager::GetTexture(staticScene->lightmapPath, false) : 0;
+    glUniform1i(uniforms.useLightmap, lightmapTexture != 0 ? 1 : 0);
+    glUniform2fv(uniforms.lightmapUvScale, 1, glm::value_ptr(staticScene != nullptr ? staticScene->lightmapUvScale : glm::vec2(1.0f)));
+    glUniform2fv(uniforms.lightmapUvOffset, 1, glm::value_ptr(staticScene != nullptr ? staticScene->lightmapUvOffset : glm::vec2(0.0f)));
+    const glm::vec3 bakedLighting = staticScene != nullptr ? staticScene->bakedLighting : glm::vec3(1.0f);
+    glUniform3fv(uniforms.bakedLighting, 1, glm::value_ptr(bakedLighting));
+    glActiveTexture(GL_TEXTURE7); glBindTexture(GL_TEXTURE_2D, lightmapTexture);
+    if (lightmapTexture != 0) ++m_Stats.textureBinds;
+    glActiveTexture(GL_TEXTURE0);
+    if (activeMaterial.twoSided) glDisable(GL_CULL_FACE); else { glEnable(GL_CULL_FACE); glCullFace(GL_BACK); }
+
     const bool transparent = activeMaterial.opacity < 0.999f ||
         activeMaterial.blendMode == MaterialBlendMode::Transparent ||
-        activeMaterial.blendMode == MaterialBlendMode::Additive;
+        activeMaterial.blendMode == MaterialBlendMode::Additive ||
+        activeMaterial.blendMode == MaterialBlendMode::Overlay;
     if (transparent)
     {
         glEnable(GL_BLEND);
@@ -810,8 +818,11 @@ void Renderer::DrawRenderable(const TransformComponent& transform,
         }
     }
 
+    const bool overlay = activeMaterial.blendMode == MaterialBlendMode::Overlay;
+    if (overlay) glDisable(GL_DEPTH_TEST);
     glBindVertexArray(mesh->vao);
     glDrawElements(GL_TRIANGLES, mesh->indexCount, GL_UNSIGNED_INT, nullptr);
+    if (overlay) glEnable(GL_DEPTH_TEST);
     if (transparent)
     {
         glDisable(GL_BLEND);
@@ -841,7 +852,7 @@ void Renderer::BeginFrame(const GLuint framebuffer, const int width, const int h
     glBindFramebuffer(GL_FRAMEBUFFER, framebuffer);
     glViewport(0, 0, width, height);
     glEnable(GL_DEPTH_TEST);
-    glClearColor(0.1f, 0.12f, 0.25f, 1.0f);
+    glClearColor(m_CurrentSkyColor.r, m_CurrentSkyColor.g, m_CurrentSkyColor.b, 1.0f);
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
     shader.Use();
     m_CurrentTexture = 0;
@@ -854,6 +865,8 @@ void Renderer::SetupCamera(const Camera& cam, const bool drawEditorGrid)
     const glm::mat4 proj = glm::perspective(glm::radians(cam.fov), cam.aspect, cam.nearPlane, cam.farPlane);
     const glm::mat4 viewProj = proj * view;
     m_CurrentViewProj = viewProj;
+    m_CurrentCameraPosition = cam.position;
+    m_CurrentCameraFarPlane = cam.farPlane;
 
     glUniformMatrix4fv(uniforms.viewProj, 1, GL_FALSE, glm::value_ptr(viewProj));
     glUniform3fv(uniforms.cameraPos, 1, glm::value_ptr(cam.position));
@@ -869,78 +882,70 @@ void Renderer::ResolvePostProcessVolumes(
     const ComponentManager& comps,
     const Camera& cam)
 {
-    m_ResolvedPost.enabled = postProcessingEnabled;
-    m_ResolvedPost.gamma = gamma;
-    m_ResolvedPost.exposure = exposure;
-    m_ResolvedPost.contrast = contrast;
-    m_ResolvedPost.saturation = saturation;
-    m_ResolvedPost.vignette = vignette;
-    m_ResolvedPost.vignetteStrength = vignetteStrength;
-    m_ResolvedPost.chromaticAberration = chromaticAberration;
-
-    struct VolumeCandidate
-    {
-        PostProcessVolumeComponent post;
-        float weight = 0.0f;
-    };
-
-    std::vector<VolumeCandidate> candidates;
+    ResolvedPostProcess defaults;
+    defaults.enabled = postProcessingEnabled;
+    defaults.gamma = gamma;
+    defaults.exposure = exposure;
+    defaults.contrast = contrast;
+    defaults.saturation = saturation;
+    defaults.vignette = vignette;
+    defaults.vignetteStrength = vignetteStrength;
+    defaults.chromaticAberration = chromaticAberration;
+    defaults.toneMapping = ToneMappingMode::ACES;
+    defaults.fxaa = true;
+    std::vector<PostProcessVolumeSample> volumes;
     for (EntityID id = 0; id < entities.GetMaxEntities(); ++id)
     {
         const Entity entity = entities.GetEntity(id);
-        if (!entities.IsAlive(entity) || !comps.HasComponent<PostProcessVolumeComponent>(entity))
+        if (!entities.IsAlive(entity) || !comps.HasComponent<PostProcessVolumeComponent>(entity)) continue;
+        PostProcessVolumeSample sample;
+        sample.entity = entity;
+        sample.settings = comps.GetComponent<PostProcessVolumeComponent>(entity);
+        if (comps.HasComponent<TransformComponent>(entity))
         {
-            continue;
-        }
-
-        const auto& post = comps.GetComponent<PostProcessVolumeComponent>(entity);
-        if (!post.enabled)
-        {
-            continue;
-        }
-
-        float weight = std::clamp(post.blendWeight, 0.0f, 1.0f);
-        if (!post.isGlobal)
-        {
-            if (!comps.HasComponent<TransformComponent>(entity))
-            {
-                continue;
-            }
-
             const auto& transform = comps.GetComponent<TransformComponent>(entity);
-            const glm::vec3 center(transform.position.x, transform.position.y, transform.position.z);
-            const glm::vec3 scale(
-                std::abs(transform.scale.x),
-                std::abs(transform.scale.y),
-                std::abs(transform.scale.z));
-            const float radius = std::max({ scale.x, scale.y, scale.z, 0.001f });
-            const float distance = glm::length(cam.position - center);
-            const float outsideDistance = std::max(distance - radius, 0.0f);
-            const float blendDistance = std::max(post.blendDistance, 0.001f);
-            weight *= std::clamp(1.0f - outsideDistance / blendDistance, 0.0f, 1.0f);
+            sample.center = ToGlm(transform.position);
+            sample.extents = glm::abs(ToGlm(transform.scale));
         }
-
-        if (weight > 0.001f)
-        {
-            candidates.push_back({ post, weight });
-        }
+        volumes.push_back(std::move(sample));
     }
+    m_ResolvedPost = PostProcessPipeline::Resolve(defaults, volumes, cam.position);
+    const bool lowQuality = m_ActiveRenderProfile.quality == RenderQualityTier::Low || IsRetroActive();
+    m_PostProcessPasses = PostProcessPipeline::BuildPassPlan(m_ResolvedPost,
+        std::max(m_FramebufferWidth, 1), std::max(m_FramebufferHeight, 1), lowQuality);
+    ResolveEnvironment(entities, comps);
+}
 
-    std::sort(candidates.begin(), candidates.end(), [](const VolumeCandidate& lhs, const VolumeCandidate& rhs) {
-        return lhs.post.priority < rhs.post.priority;
-        });
-
-    for (const VolumeCandidate& candidate : candidates)
+void Renderer::ResolveEnvironment(const EntityManager& entities, const ComponentManager& comps)
+{
+    m_CurrentAmbientColor = { 0.18f, 0.20f, 0.24f };
+    m_CurrentSkyColor = { 0.10f, 0.12f, 0.25f };
+    m_CurrentFogColor = retroSettings.fogColor;
+    m_CurrentEnvironmentTexture.clear();
+    m_CurrentFogStart = retroSettings.fogStart;
+    m_CurrentFogEnd = retroSettings.fogEnd;
+    bool environmentFog = false;
+    float environmentExposure = 1.0f;
+    if (comps.IsComponentRegistered<EnvironmentComponent>())
     {
-        const float weight = std::clamp(candidate.weight, 0.0f, 1.0f);
-        const auto& post = candidate.post;
-        m_ResolvedPost.exposure = glm::mix(m_ResolvedPost.exposure, post.exposure, weight);
-        m_ResolvedPost.contrast = glm::mix(m_ResolvedPost.contrast, post.contrast, weight);
-        m_ResolvedPost.saturation = glm::mix(m_ResolvedPost.saturation, post.saturation, weight);
-        m_ResolvedPost.vignette = weight >= 0.5f ? post.vignette : m_ResolvedPost.vignette;
-        m_ResolvedPost.vignetteStrength = glm::mix(m_ResolvedPost.vignetteStrength, post.vignetteStrength, weight);
-        m_ResolvedPost.chromaticAberration = glm::mix(m_ResolvedPost.chromaticAberration, post.chromaticAberration, weight);
+        for (EntityID id = 0; id < entities.GetMaxEntities(); ++id)
+        {
+            const Entity entity = entities.GetEntity(id);
+            if (!entities.IsAlive(entity) || !comps.HasComponent<EnvironmentComponent>(entity)) continue;
+            const auto& environment = comps.GetComponent<EnvironmentComponent>(entity);
+            m_CurrentAmbientColor = environment.ambientColor;
+            m_CurrentSkyColor = environment.skyColor;
+            m_CurrentFogColor = environment.fogColor;
+            m_CurrentEnvironmentTexture = environment.skyboxPath;
+            m_CurrentFogStart = environment.fogStart;
+            m_CurrentFogEnd = environment.fogEnd;
+            environmentFog = environment.globalFog;
+            environmentExposure = environment.exposure;
+            break;
+        }
     }
+    m_CurrentFogEnabled = IsRetroActive() ? m_ActiveRenderProfile.distanceFog : (m_ActiveRenderProfile.fog && environmentFog);
+    m_ResolvedPost.exposure *= std::max(environmentExposure, 0.0f);
 }
 
 void Renderer::DrawEditorGrid(const Camera& cam)
@@ -1030,6 +1035,7 @@ void Renderer::DrawParticleEffects(
 
     std::vector<ParticleVertex> vertices;
     const float timeSeconds = RendererTimeSeconds();
+    std::size_t remainingParticles = m_ParticleBudget;
 
     for (EntityID id = 0; id < entities.GetMaxEntities(); ++id)
     {
@@ -1041,6 +1047,7 @@ void Renderer::DrawParticleEffects(
             continue;
         }
 
+        if (remainingParticles == 0) break;
         const auto& particle = comps.GetComponent<ParticleEffectComponent>(entity);
         if (!particle.enabled || (!particle.previewPlaying && !particle.playOnStart))
         {
@@ -1050,10 +1057,13 @@ void Renderer::DrawParticleEffects(
         const auto& transform = comps.GetComponent<TransformComponent>(entity);
         const glm::vec3 origin(transform.position.x, transform.position.y, transform.position.z);
         const float duration = std::max(particle.duration, 0.05f);
-        const int particleCount = std::clamp(
+        const int requestedParticleCount = std::clamp(
             static_cast<int>(std::ceil(std::max(particle.emissionRate, 1.0f) * duration)),
             1,
             512);
+        const int particleCount = static_cast<int>(std::min<std::size_t>(
+            static_cast<std::size_t>(requestedParticleCount), remainingParticles));
+        remainingParticles -= static_cast<std::size_t>(particleCount);
 
         vertices.reserve(vertices.size() + static_cast<std::size_t>(particleCount));
         for (int index = 0; index < particleCount; ++index)
@@ -1111,10 +1121,47 @@ void Renderer::DrawParticleEffects(
 
 void Renderer::SetupLighting(const EntityManager& entities, const ComponentManager& comps, const Camera& cam)
 {
-    const LightState light = ResolveLight(entities, comps);
-    glUniform3fv(uniforms.lightDir, 1, glm::value_ptr(light.direction));
-    glUniform3fv(uniforms.lightColor, 1, glm::value_ptr(light.color));
+    m_LightingFrame = RuntimeLighting::BuildFrame(entities, comps, cam.position, cam.forward, cam.fov, cam.aspect, cam.farPlane,
+        m_ActiveRenderProfile.lightLimit, m_ActiveRenderProfile.shadowCascades,
+        m_ActiveRenderProfile.shadowResolution, m_Capabilities.maximumTextureSize);
+    RenderShadowAtlas(entities, comps, cam);
+    std::array<glm::vec4, RuntimeLightingFrame::ShaderLightLimit> positions{};
+    std::array<glm::vec4, RuntimeLightingFrame::ShaderLightLimit> directions{};
+    std::array<glm::vec4, RuntimeLightingFrame::ShaderLightLimit> colors{};
+    std::array<glm::vec4, RuntimeLightingFrame::ShaderLightLimit> spotAngles{};
+    for (std::size_t index = 0; index < m_LightingFrame.lights.size(); ++index)
+    {
+        const RuntimeLight& light = m_LightingFrame.lights[index];
+        positions[index] = glm::vec4(light.position, static_cast<float>(static_cast<int>(light.type)));
+        directions[index] = glm::vec4(light.direction, light.range);
+        colors[index] = glm::vec4(light.color, light.intensity);
+        spotAngles[index] = glm::vec4(light.innerCos, light.outerCos, static_cast<float>(light.layerMask != 0u), 0.0f);
+    }
+    glUniform1i(uniforms.lightCount, static_cast<GLint>(m_LightingFrame.lights.size()));
+    if (!m_LightingFrame.lights.empty())
+    {
+        glUniform4fv(uniforms.lightPositionType, static_cast<GLsizei>(m_LightingFrame.lights.size()), glm::value_ptr(positions[0]));
+        glUniform4fv(uniforms.lightDirectionRange, static_cast<GLsizei>(m_LightingFrame.lights.size()), glm::value_ptr(directions[0]));
+        glUniform4fv(uniforms.lightColorIntensity, static_cast<GLsizei>(m_LightingFrame.lights.size()), glm::value_ptr(colors[0]));
+        glUniform4fv(uniforms.lightSpotAngles, static_cast<GLsizei>(m_LightingFrame.lights.size()), glm::value_ptr(spotAngles[0]));
+    }
+    glUniform1i(uniforms.shadowCount, static_cast<GLint>(m_ShadowSliceCount));
+    if (m_ShadowSliceCount > 0)
+    {
+        glUniformMatrix4fv(uniforms.shadowMatrices, static_cast<GLsizei>(m_ShadowSliceCount), GL_FALSE, glm::value_ptr(m_ShadowMatrices[0]));
+        glUniform4fv(uniforms.shadowRects, static_cast<GLsizei>(m_ShadowSliceCount), glm::value_ptr(m_ShadowRects[0]));
+        glUniform4fv(uniforms.shadowMeta, static_cast<GLsizei>(m_ShadowSliceCount), glm::value_ptr(m_ShadowMeta[0]));
+        glUniform1iv(uniforms.shadowFilter, static_cast<GLsizei>(m_ShadowSliceCount), m_ShadowFilters.data());
+    }
+    glActiveTexture(GL_TEXTURE8); glBindTexture(GL_TEXTURE_2D, m_ShadowAtlasTexture); glActiveTexture(GL_TEXTURE0);
+    glUniform3fv(uniforms.ambientColor, 1, glm::value_ptr(m_LightingFrame.ambient));
     glUniform3fv(uniforms.cameraPos, 1, glm::value_ptr(cam.position));
+    m_Stats.consideredLights = static_cast<uint32_t>(m_LightingFrame.considered);
+    m_Stats.selectedLights = static_cast<uint32_t>(m_LightingFrame.lights.size());
+    m_Stats.rangeCulledLights = static_cast<uint32_t>(m_LightingFrame.culledByRange);
+    m_Stats.frustumCulledLights = static_cast<uint32_t>(m_LightingFrame.culledByFrustum);
+    m_Stats.budgetCulledLights = static_cast<uint32_t>(m_LightingFrame.culledByBudget);
+    m_Stats.shadowAtlasSlices = static_cast<uint32_t>(m_LightingFrame.shadowAtlas.size());
 }
 
 void Renderer::RenderScene(const EntityManager& entities,
@@ -1128,7 +1175,10 @@ void Renderer::RenderScene(const EntityManager& entities,
         glPolygonMode(GL_FRONT_AND_BACK, GL_LINE);
     }
 
-    RenderSystem::Render(entities, comps, *this);
+    m_FrameSnapshot = RenderFrameExtractor::Extract(entities, comps, m_CurrentCameraPosition, m_CurrentCameraFarPlane);
+    RenderSystem::Render(entities, comps, *this, m_CurrentCameraPosition, m_CurrentCameraFarPlane);
+    m_Stats.stateChanges = m_FrameSnapshot.estimatedStateChanges;
+    m_Stats.uploadBytes = m_FrameSnapshot.uploadBytes;
     DrawParticleEffects(entities, comps, m_CurrentViewProj);
     if (drawDebugOverlays)
     {
@@ -1492,7 +1542,18 @@ bool Renderer::IsMaterialSwitch(const MaterialComponent& material, const bool us
         m_CurrentMaterialSignature.offset.y != material.offset.y ||
         m_CurrentMaterialSignature.specular != material.specular ||
         m_CurrentMaterialSignature.shininess != material.shininess ||
-        m_CurrentMaterialSignature.opacity != material.opacity;
+        m_CurrentMaterialSignature.roughness != material.roughness ||
+        m_CurrentMaterialSignature.metallic != material.metallic ||
+        m_CurrentMaterialSignature.ambientOcclusion != material.ambientOcclusion ||
+        m_CurrentMaterialSignature.emissionStrength != material.emissionStrength ||
+        m_CurrentMaterialSignature.opacity != material.opacity ||
+        m_CurrentMaterialSignature.blendMode != material.blendMode ||
+        m_CurrentMaterialSignature.twoSided != material.twoSided ||
+        m_CurrentMaterialSignature.normalTexture != material.normalTexture ||
+        m_CurrentMaterialSignature.roughnessTexture != material.roughnessTexture ||
+        m_CurrentMaterialSignature.metallicTexture != material.metallicTexture ||
+        m_CurrentMaterialSignature.ambientOcclusionTexture != material.ambientOcclusionTexture ||
+        m_CurrentMaterialSignature.emissionTexture != material.emissionTexture;
 }
 
 void Renderer::StoreMaterialSignature(const MaterialComponent& material, const bool usingTexture, const GLuint textureId)
@@ -1506,8 +1567,41 @@ void Renderer::StoreMaterialSignature(const MaterialComponent& material, const b
     m_CurrentMaterialSignature.offset = material.offset;
     m_CurrentMaterialSignature.specular = material.specular;
     m_CurrentMaterialSignature.shininess = material.shininess;
+    m_CurrentMaterialSignature.roughness = material.roughness;
+    m_CurrentMaterialSignature.metallic = material.metallic;
+    m_CurrentMaterialSignature.ambientOcclusion = material.ambientOcclusion;
+    m_CurrentMaterialSignature.emissionStrength = material.emissionStrength;
     m_CurrentMaterialSignature.opacity = material.opacity;
+    m_CurrentMaterialSignature.blendMode = material.blendMode;
+    m_CurrentMaterialSignature.twoSided = material.twoSided;
+    m_CurrentMaterialSignature.normalTexture = material.normalTexture;
+    m_CurrentMaterialSignature.roughnessTexture = material.roughnessTexture;
+    m_CurrentMaterialSignature.metallicTexture = material.metallicTexture;
+    m_CurrentMaterialSignature.ambientOcclusionTexture = material.ambientOcclusionTexture;
+    m_CurrentMaterialSignature.emissionTexture = material.emissionTexture;
     m_CurrentMaterialSignature.viewMode = viewMode;
+}
+
+bool Renderer::ApplyRenderProfile(const RenderProfileAsset& profile, std::string* errorOut)
+{
+    const auto validation = profile.Validate();
+    if (!validation.IsValid()) { if (errorOut) *errorOut = validation.errors.front(); return false; }
+    m_ActiveRenderProfile = profile;
+    renderProfile = profile.pipeline == RenderPipelineFamily::RetroForward ? RenderProfile::RetroPSX : RenderProfile::Modern;
+    retroSettings.enabled = profile.pipeline == RenderPipelineFamily::RetroForward;
+    retroSettings.internalWidth = profile.retroWidth; retroSettings.internalHeight = profile.retroHeight;
+    retroSettings.nearestTextureFiltering = !profile.linearFiltering; retroSettings.disableMipmaps = !profile.mipmaps;
+    retroSettings.vertexSnapping = profile.vertexSnapping; retroSettings.vertexSnapStrength = profile.vertexSnapStrength;
+    retroSettings.affineTextureWarping = profile.affineWarpExperimental; retroSettings.colorBanding = profile.colorQuantization;
+    retroSettings.colorLevels = profile.colorLevels; retroSettings.orderedDithering = profile.orderedDithering;
+    retroSettings.ditherMatrix = static_cast<int>(profile.ditherMatrix); retroSettings.distanceFog = profile.distanceFog;
+    retroSettings.flatShading = profile.flatShading;
+    retroSettings.shadingModel = profile.shading == RenderShadingModel::Unlit ? 2 : profile.shading == RenderShadingModel::VertexLit ? 1 : 0;
+    retroSettings.upscaleMode = static_cast<int>(profile.upscale); retroSettings.textureResolutionLimit = profile.textureResolutionLimit;
+    postProcessingEnabled = profile.postProcessing;
+    gamma = profile.colorOutput == "Linear" ? 1.0f : 2.2f;
+    if (errorOut) errorOut->clear();
+    return true;
 }
 
 bool Renderer::IsRetroActive() const
@@ -1527,7 +1621,7 @@ void Renderer::PresentToScreen(const int width, const int height)
     {
         glBindFramebuffer(GL_READ_FRAMEBUFFER, m_FBO);
         glBindFramebuffer(GL_DRAW_FRAMEBUFFER, 0);
-        glBlitFramebuffer(0, 0, width, height, 0, 0, width, height, GL_COLOR_BUFFER_BIT, GL_NEAREST);
+        glBlitFramebuffer(0, 0, m_FramebufferWidth, m_FramebufferHeight, 0, 0, width, height, GL_COLOR_BUFFER_BIT, GL_LINEAR);
         glBindFramebuffer(GL_FRAMEBUFFER, 0);
         return;
     }
@@ -1544,42 +1638,31 @@ void Renderer::PresentToScreen(const int width, const int height)
     glUniform1i(postUniforms.colorBanding, retroSettings.colorBanding ? 1 : 0);
     glUniform1i(postUniforms.orderedDithering, retroSettings.orderedDithering ? 1 : 0);
     glUniform1i(postUniforms.colorLevels, std::max(retroSettings.colorLevels, 2));
+    glUniform1i(postUniforms.toneMapping, static_cast<int>(m_ResolvedPost.toneMapping));
+    const bool allowBloom = m_ResolvedPost.bloom && m_ActiveRenderProfile.quality != RenderQualityTier::Low;
+    glUniform1i(postUniforms.bloomEnabled, allowBloom ? 1 : 0);
+    glUniform1f(postUniforms.bloomIntensity, m_ResolvedPost.bloomIntensity);
+    glUniform1f(postUniforms.bloomThreshold, m_ResolvedPost.bloomThreshold);
+    glUniform1f(postUniforms.bloomSoftKnee, m_ResolvedPost.bloomSoftKnee);
+    const int bloomLevels = allowBloom ? (m_ActiveRenderProfile.quality == RenderQualityTier::Ultra ? 5 : m_ActiveRenderProfile.quality == RenderQualityTier::High ? 4 : 3) : 0;
+    glUniform1i(postUniforms.bloomLevels, bloomLevels);
+    glUniform1i(postUniforms.fxaa, m_ResolvedPost.fxaa ? 1 : 0);
+    glUniform2f(postUniforms.inverseResolution, 1.0f / std::max(m_FramebufferWidth, 1), 1.0f / std::max(m_FramebufferHeight, 1));
+    int lutSize = 0;
+    const GLuint lutTexture = m_ResolvedPost.colorGrading && !m_ResolvedPost.lutPath.empty()
+        ? ResourceManager::GetCubeLut(m_ResolvedPost.lutPath, &lutSize) : 0;
+    glUniform1i(postUniforms.useLut, lutTexture != 0 ? 1 : 0);
+    glUniform1f(postUniforms.lutIntensity, std::clamp(m_ResolvedPost.lutIntensity, 0.0f, 1.0f));
+    glUniform1f(postUniforms.lutSize, static_cast<float>(std::max(lutSize, 2)));
+    glActiveTexture(GL_TEXTURE1); glBindTexture(GL_TEXTURE_2D, lutTexture);
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, m_SceneTexture);
+    if (allowBloom) glGenerateMipmap(GL_TEXTURE_2D);
     glBindVertexArray(m_PostQuadVao);
     glDrawArrays(GL_TRIANGLES, 0, 6);
     glBindVertexArray(0);
     glBindTexture(GL_TEXTURE_2D, 0);
     shader.Use();
-}
-
-Renderer::LightState Renderer::ResolveLight(const EntityManager& entities, const ComponentManager& comps) const
-{
-    for (uint32_t id = 0; id < entities.GetMaxEntities(); ++id)
-    {
-        const Entity entity = entities.GetEntity(id);
-        if (!entities.IsAlive(entity) || !comps.HasComponent<LightComponent>(entity))
-        {
-            continue;
-        }
-
-        const auto& light = comps.GetComponent<LightComponent>(entity);
-        if (!light.enabled)
-        {
-            continue;
-        }
-
-        const glm::vec3 direction = glm::length(light.direction) > 0.0f
-            ? glm::normalize(light.direction)
-            : glm::vec3(0.0f, -1.0f, 0.0f);
-
-        return LightState{
-            direction,
-            light.color * light.intensity
-        };
-    }
-
-    return {};
 }
 
 glm::mat4 Renderer::BuildModelMatrix(const TransformComponent& transform)

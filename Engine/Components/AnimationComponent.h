@@ -1,7 +1,9 @@
 #pragma once
 
 #include <string>
+#include <unordered_map>
 #include <vector>
+#include <glm/gtc/quaternion.hpp>
 #include "../Math/MathTypes.h"
 
 struct TransformKeyframe
@@ -17,6 +19,53 @@ struct TransformAnimationClip
     std::vector<TransformKeyframe> rotationKeys;
     std::vector<TransformKeyframe> scaleKeys;
     float duration = 0.0f;
+};
+
+struct AnimationTransition
+{
+    std::string fromState;
+    std::string toState;
+    std::string parameter;
+    float threshold = 0.5f;
+    float crossFadeSeconds = 0.15f;
+    bool greaterOrEqual = true;
+};
+
+struct AnimationState
+{
+    std::string name;
+    TransformAnimationClip clip;
+    bool loop = true;
+    float speed = 1.0f;
+};
+
+struct QuaternionKeyframe
+{
+    float time = 0.0f;
+    glm::quat value{1.0f, 0.0f, 0.0f, 0.0f};
+};
+
+struct SkeletalBoneTrack
+{
+    std::string boneName;
+    std::vector<TransformKeyframe> positionKeys;
+    std::vector<QuaternionKeyframe> rotationKeys;
+    std::vector<TransformKeyframe> scaleKeys;
+};
+
+struct SkeletonBone
+{
+    std::string name;
+    int parentIndex = -1;
+    Mat4 inverseBindPose = Mat4::Identity();
+    Mat4 bindLocalPose = Mat4::Identity();
+};
+
+struct SkeletalAnimationClip
+{
+    std::string name;
+    float duration = 0.0f;
+    std::vector<SkeletalBoneTrack> tracks;
 };
 
 struct AnimationEvent
@@ -37,4 +86,16 @@ struct AnimationComponent
     float speed = 1.0f;
     float currentTime = 0.0f;
     std::vector<AnimationEvent> events;
+    std::vector<AnimationState> states;
+    std::vector<AnimationTransition> transitions;
+    std::unordered_map<std::string, float> parameters;
+    std::string currentState;
+    std::string previousState;
+    float crossFadeDuration = 0.0f;
+    float crossFadeTime = 0.0f;
+    bool applyRootMotion = true;
+    std::vector<SkeletonBone> skeleton;
+    std::vector<SkeletalAnimationClip> skeletalClips;
+    bool skeletalImportAttempted = false;
+    std::vector<Mat4> bonePalette;
 };

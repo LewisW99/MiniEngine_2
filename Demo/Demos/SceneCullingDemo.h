@@ -1,7 +1,7 @@
 #pragma once
-#include "../Engine/SceneNode.h"
-#include "../Engine/FrustumCuller.h"
-#include "../Engine/JobSystem.h"
+#include "../../Engine/SceneNode.h"
+#include "../../Engine/FrustumCuller.h"
+#include "../../Engine/JobSystem.h"
 #include <iostream>
 
 // ------------------------------------------------------------

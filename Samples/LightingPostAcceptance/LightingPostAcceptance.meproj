@@ -1,0 +1,41 @@
+{
+  "format": "MiniEngineProject",
+  "version": 1,
+  "engine": "MiniEngine",
+  "engineVersion": "0.1.0-alpha",
+  "name": "LightingPostAcceptance",
+  "runtimeId": "LightingPostAcceptance",
+  "assetDir": "Assets",
+  "sceneDir": "Scenes",
+  "configDir": "Config",
+  "buildOutputDir": "PackagedBuild",
+  "activeScene": "Scenes/LightingPost.scene",
+  "startupScene": "Scenes/LightingPost.scene",
+  "build": {
+    "startupSceneId": "lighting-post",
+    "scenes": [
+      {
+        "sceneId": "lighting-post",
+        "buildIndex": 0,
+        "included": true
+      }
+    ]
+  },
+  "scenes": [
+    {
+      "id": "lighting-post",
+      "name": "Lighting & Post",
+      "path": "Scenes/LightingPost.scene"
+    }
+  ],
+  "buildProfile": {
+    "profile": "Development",
+    "renderProfile": "modern-high",
+    "windowWidth": 1280,
+    "windowHeight": 720,
+    "fullscreen": false,
+    "copyAssets": true,
+    "copyScripts": true,
+    "includeDebugConsole": true
+  }
+}

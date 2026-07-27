@@ -10,10 +10,12 @@
 #include <glm/geometric.hpp>
 #include "../AssetDatabase/AssetImporter.h"
 #include "../ProjectContext.h"
+#include "PostProcessPipeline.h"
 
 std::unordered_map<std::string, Mesh> ResourceManager::s_Meshes;
 std::unordered_map<std::string, ResourceManager::TextureResource> ResourceManager::s_Textures;
 std::unordered_set<std::string> ResourceManager::s_FailedMeshes;
+std::unordered_set<std::string> ResourceManager::s_FailedTextures;
 
 const Mesh* ResourceManager::LoadMesh(const std::string& path)
 {
@@ -95,58 +97,70 @@ const Mesh* ResourceManager::GetMesh(const std::string& path)
 
 GLuint ResourceManager::LoadTexture(const std::string& path)
 {
-    const std::string key = NormalizePath(path);
-    if (key.empty())
-    {
-        return 0;
-    }
+    return LoadTexture(path, false);
+}
 
-    if (const auto it = s_Textures.find(key); it != s_Textures.end())
-    {
-        return it->second.id;
-    }
-
-    const ImportedTexture texture = AssetImporter::LoadTextureData(key, true);
-    if (!texture.IsValid())
-    {
-        return 0;
-    }
-
-    GLuint textureId = 0;
-    glGenTextures(1, &textureId);
-    glBindTexture(GL_TEXTURE_2D, textureId);
-
+GLuint ResourceManager::LoadTexture(const std::string& path, const bool srgb)
+{
+    const std::string sourceKey = NormalizePath(path);
+    if (sourceKey.empty()) return 0;
+    const std::string cacheKey = sourceKey + (srgb ? "|srgb" : "|linear");
+    if (const auto it = s_Textures.find(cacheKey); it != s_Textures.end()) return it->second.id;
+    if (s_FailedTextures.contains(cacheKey)) return 0;
+    const ImportedTexture texture = AssetImporter::LoadTextureData(sourceKey, true);
+    if (!texture.IsValid()) { s_FailedTextures.insert(cacheKey); return 0; }
+    GLuint textureId = 0; glGenTextures(1, &textureId); glBindTexture(GL_TEXTURE_2D, textureId);
     const GLenum format = texture.channels == 4 ? GL_RGBA : GL_RGB;
-    glTexImage2D(GL_TEXTURE_2D,
-        0,
-        static_cast<GLint>(format),
-        texture.width,
-        texture.height,
-        0,
-        format,
-        GL_UNSIGNED_BYTE,
-        texture.pixels.data());
-
-    glGenerateMipmap(GL_TEXTURE_2D);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-    glBindTexture(GL_TEXTURE_2D, 0);
-
-    s_Textures.emplace(key, TextureResource{ textureId });
-    return textureId;
+    const GLint internalFormat = srgb ? (texture.channels == 4 ? GL_SRGB8_ALPHA8 : GL_SRGB8) : static_cast<GLint>(format);
+    glTexImage2D(GL_TEXTURE_2D, 0, internalFormat, texture.width, texture.height, 0, format, GL_UNSIGNED_BYTE, texture.pixels.data());
+    glGenerateMipmap(GL_TEXTURE_2D); glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT); glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR); glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR); glBindTexture(GL_TEXTURE_2D, 0);
+    s_Textures.emplace(cacheKey, TextureResource{textureId}); return textureId;
 }
 
 GLuint ResourceManager::GetTexture(const std::string& path)
 {
-    const std::string key = NormalizePath(path);
-    if (const auto it = s_Textures.find(key); it != s_Textures.end())
+    return GetTexture(path, false);
+}
+
+GLuint ResourceManager::GetTexture(const std::string& path, const bool srgb)
+{
+    const std::string sourceKey = NormalizePath(path); const std::string cacheKey = sourceKey + (srgb ? "|srgb" : "|linear");
+    if (const auto it = s_Textures.find(cacheKey); it != s_Textures.end()) return it->second.id;
+    return LoadTexture(sourceKey, srgb);
+}
+
+GLuint ResourceManager::GetCubeLut(const std::string& path, int* const sizeOut)
+{
+    if (sizeOut != nullptr) *sizeOut = 0;
+    const std::string sourceKey = NormalizePath(path);
+    if (sourceKey.empty()) return 0;
+    const std::string cacheKey = sourceKey + "|cube-lut";
+    if (const auto it = s_Textures.find(cacheKey); it != s_Textures.end())
     {
+        if (sizeOut != nullptr)
+        {
+            glBindTexture(GL_TEXTURE_2D, it->second.id);
+            GLint width = 0; glGetTexLevelParameteriv(GL_TEXTURE_2D, 0, GL_TEXTURE_WIDTH, &width);
+            glBindTexture(GL_TEXTURE_2D, 0);
+            *sizeOut = static_cast<int>(std::lround(std::sqrt(static_cast<double>(width))));
+        }
         return it->second.id;
     }
-
-    return LoadTexture(key);
+    auto loaded = PostProcessPipeline::LoadCubeLut(sourceKey);
+    if (!loaded)
+    {
+        std::cerr << "[ResourceManager] " << loaded.Error().message << "\n";
+        return 0;
+    }
+    const CubeLut& lut = loaded.Value();
+    GLuint textureId = 0; glGenTextures(1, &textureId); glBindTexture(GL_TEXTURE_2D, textureId);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB16F, lut.size * lut.size, lut.size, 0, GL_RGB, GL_FLOAT, lut.values.data());
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR); glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE); glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    glBindTexture(GL_TEXTURE_2D, 0); s_Textures.emplace(cacheKey, TextureResource{ textureId });
+    if (sizeOut != nullptr) *sizeOut = lut.size;
+    return textureId;
 }
 
 void ResourceManager::Clear()
@@ -157,6 +171,7 @@ void ResourceManager::Clear()
     }
     s_Meshes.clear();
     s_FailedMeshes.clear();
+    s_FailedTextures.clear();
 
     for (auto& [path, texture] : s_Textures)
     {
@@ -417,6 +432,13 @@ Mesh ResourceManager::UploadMesh(const MeshData& meshData)
     glEnableVertexAttribArray(1);
     glVertexAttribPointer(2, 2, GL_FLOAT, GL_FALSE, sizeof(Vertex), reinterpret_cast<void*>(offsetof(Vertex, uv)));
     glEnableVertexAttribArray(2);
+    glVertexAttribIPointer(3, 4, GL_INT, sizeof(Vertex), reinterpret_cast<void*>(offsetof(Vertex, boneIndices)));
+    glEnableVertexAttribArray(3);
+    glVertexAttribPointer(4, 4, GL_FLOAT, GL_FALSE, sizeof(Vertex), reinterpret_cast<void*>(offsetof(Vertex, boneWeights)));
+    glEnableVertexAttribArray(4);
+
+    mesh.boneNames = meshData.boneNames;
+    mesh.inverseBindPoses = meshData.inverseBindPoses;
 
     glBindVertexArray(0);
     return mesh;

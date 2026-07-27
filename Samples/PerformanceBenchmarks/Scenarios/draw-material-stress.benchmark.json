@@ -1,0 +1,1 @@
+{"format":"MiniEngineBenchmarkScenario","version":1,"id":"draw-material-stress","seed":13001,"warmupFrames":120,"sampleFrames":600,"workload":{"entities":12000,"materials":256,"lights":4,"particles":0,"streamingMegabytes":0,"physicsBodies":0,"scriptInstances":0}}

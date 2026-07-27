@@ -1,0 +1,31 @@
+{
+  "format":"MiniEngineScene","version":2,
+  "componentVersions":{"AnimationComponent":3,"AudioSourceComponent":2,"ColliderComponent":2,"HierarchyComponent":1,"NavAgentComponent":2,"PhysicsComponent":2,"RuntimeUIComponent":2},
+  "entities":[
+    {"id":0,"generation":1,"name":"Player","transform":{"position":[0,1,0],"rotation":[0,0,0],"scale":[1,2,1]},
+      "hierarchy":{"parent":4294967295,"activeSelf":true},"mesh":{"path":"builtin://capsule"},
+      "physics":{"enabled":true,"mass":1,"velocity":[0,0,0],"linearDamping":0.05,"useGravity":true,"groundHeight":1},
+      "collider":{"halfExtents":[0.45,1,0.45],"shape":2,"bodyType":1,"radius":0.45,"capsuleHalfHeight":0.55,"isStatic":false,"mode":1,"layer":1,"mask":4294967295},
+      "playerController":{"moveSpeed":5,"lookSpeed":0.1},"audioListener":{"active":true,"gain":1},
+      "script":{"logicMode":0,"path":"Assets/Scripts/Player.lua","useOnStart":true,"useOnUpdate":true,"useOnTrigger":true}},
+    {"id":1,"generation":1,"name":"Ground","transform":{"position":[0,0,0],"rotation":[0,0,0],"scale":[20,1,20]},"mesh":{"path":"builtin://cube"},
+      "collider":{"halfExtents":[0.5,0.5,0.5],"shape":0,"bodyType":0,"isStatic":true,"mode":1,"layer":2,"mask":4294967295}},
+    {"id":2,"generation":1,"name":"ScenePortalTrigger","transform":{"position":[6,1,0],"rotation":[0,0,0],"scale":[2,2,2]},
+      "collider":{"halfExtents":[0.5,0.5,0.5],"shape":0,"bodyType":0,"isStatic":true,"mode":2,"layer":4,"mask":1},"tag":"ArenaPortal"},
+    {"id":3,"generation":1,"name":"NavEnemy","transform":{"position":[-5,1,-4],"rotation":[0,0,0],"scale":[1,2,1]},"mesh":{"path":"builtin://capsule"},
+      "collider":{"halfExtents":[0.4,1,0.4],"shape":2,"bodyType":2,"radius":0.4,"capsuleHalfHeight":0.6,"isStatic":false,"mode":1,"layer":8,"mask":3},
+      "navAgent":{"mode":2,"waypoints":[],"target":0,"speed":2.5,"stoppingDistance":1.25,"radius":0.4,"height":2,"maxSlopeDegrees":45,"stepHeight":0.3,"repathInterval":0.35,"currentWaypointIndex":0,"loop":true,"active":true},
+      "animation":{"asset":"","playing":true,"loop":true,"speed":1,"currentTime":0,"clip":{"name":"Patrol","duration":2,"positionKeys":[],"rotationKeys":[{"time":0,"value":[0,-15,0]},{"time":1,"value":[0,15,0]},{"time":2,"value":[0,-15,0]}],"scaleKeys":[]},"events":[{"name":"Step","time":1,"luaFunction":"OnEnemyStep","audioPath":"Assets/Audio/gameplay_chime.wav"}]},
+      "script":{"logicMode":1,"visualGraphPath":"Assets/Graphs/Enemy.visualgraph","useOnStart":true,"useOnUpdate":true,"useOnTrigger":true}},
+    {"id":4,"generation":1,"name":"Music","transform":{"position":[0,0,0],"rotation":[0,0,0],"scale":[1,1,1]},
+      "audioSource":{"path":"Assets/Audio/gameplay_chime.wav","loop":true,"playOnStart":true,"volume":0.25,"pitch":1,"spatial":false,"minDistance":1,"maxDistance":30,"bus":1,"priority":90,"streaming":true,"enabled":true}},
+    {"id":5,"generation":1,"name":"HUDCanvas","transform":{"position":[0,0,0],"rotation":[0,0,0],"scale":[1,1,1]},
+      "runtimeUI":{"isScreenUI":true,"isCanvasRoot":true,"type":0,"anchor":0,"canvasId":"HUD","text":"","offsetX":24,"offsetY":24,"width":420,"height":180,"referenceWidth":1920,"referenceHeight":1080,"spacing":12,"layout":2,"visible":true,"interactable":false,"focusable":false,"navigationOrder":0}},
+    {"id":6,"generation":1,"name":"HUDTitle","transform":{"position":[0,0,0],"rotation":[0,0,0],"scale":[1,1,1]},"hierarchy":{"parent":5,"activeSelf":true},
+      "runtimeUI":{"isScreenUI":true,"isCanvasRoot":false,"type":1,"anchor":0,"canvasId":"HUD","text":"Runtime Gameplay Acceptance","offsetX":24,"offsetY":24,"width":380,"height":44,"referenceWidth":1920,"referenceHeight":1080,"navigationOrder":1,"visible":true,"interactable":false,"focusable":false}},
+    {"id":7,"generation":1,"name":"HUDAction","transform":{"position":[0,0,0],"rotation":[0,0,0],"scale":[1,1,1]},"hierarchy":{"parent":5,"activeSelf":true},
+      "runtimeUI":{"isScreenUI":true,"isCanvasRoot":false,"type":2,"anchor":0,"canvasId":"HUD","text":"Trigger Arena","buttonEvent":"LoadArena","luaFunction":"LoadArena","offsetX":24,"offsetY":76,"width":260,"height":48,"referenceWidth":1920,"referenceHeight":1080,"navigationOrder":2,"visible":true,"interactable":true,"focusable":true}},
+    {"id":8,"generation":1,"name":"Sun","transform":{"position":[0,8,0],"rotation":[35,-35,0],"scale":[1,1,1]},"light":{"type":0,"mode":0,"color":[1,0.94,0.82],"intensity":2,"direction":[0,-1,-1],"castShadows":true,"shadowMode":2,"shadowResolution":1024}},
+    {"id":9,"generation":1,"name":"Environment","transform":{"position":[0,0,0],"rotation":[0,0,0],"scale":[1,1,1]},"environment":{"ambientColor":[0.12,0.15,0.2],"ambientIntensity":1}}
+  ]
+}

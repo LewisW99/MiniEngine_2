@@ -767,13 +767,15 @@ void ProjectManager::Create(const std::filesystem::path& rootPath, const Project
 
 bool ProjectManager::Load(const std::filesystem::path& meprojPath)
 {
-    if (!std::filesystem::exists(meprojPath) ||
-        meprojPath.extension() != ".meproj")
+    std::error_code pathError;
+    const std::filesystem::path projectPath = std::filesystem::absolute(meprojPath, pathError).lexically_normal();
+    if (pathError || !std::filesystem::exists(projectPath) ||
+        projectPath.extension() != ".meproj")
     {
         return false;
     }
 
-    const auto root = meprojPath.parent_path();
+    const auto root = projectPath.parent_path();
 
     if (!std::filesystem::exists(root / "Assets") ||
         !std::filesystem::exists(root / "Scenes"))
@@ -781,10 +783,10 @@ bool ProjectManager::Load(const std::filesystem::path& meprojPath)
         return false;
     }
 
-    s_ActiveProject.projectFile = meprojPath;
+    s_ActiveProject.projectFile = projectPath;
     s_ActiveProject.rootPath = root;
 
-    std::ifstream file(meprojPath);
+    std::ifstream file(projectPath);
     if (!file.is_open())
     {
         return false;
@@ -801,16 +803,16 @@ bool ProjectManager::Load(const std::filesystem::path& meprojPath)
     {
         std::cerr << "[ProjectManager] Project version " << projectVersion
             << " is newer than supported version " << CurrentProjectVersion
-            << ": " << meprojPath << "\n";
+            << ": " << projectPath << "\n";
         return false;
     }
     if (projectVersion == 0)
     {
         std::cerr << "[ProjectManager] Loading legacy project without a version field: "
-            << meprojPath << "\n";
+            << projectPath << "\n";
     }
 
-    s_ActiveProject.name = ReadString(projectJson, "name", meprojPath.stem().string());
+    s_ActiveProject.name = ReadString(projectJson, "name", projectPath.stem().string());
     s_ActiveProject.runtimeIdentifier = ReadString(projectJson, "runtimeId", s_ActiveProject.name);
     s_ActiveProject.assetPath = root / ReadString(projectJson, "assetDir", std::string{ "Assets" });
     const std::filesystem::path configDir = root / ReadString(projectJson, "configDir", std::string{ "Config" });
@@ -929,6 +931,12 @@ void ProjectManager::LoadRuntimeLayout(
     s_HasProject = true;
     ProjectContext::SetActiveProjectRoot(s_ActiveProject.rootPath);
     ProjectContext::SetActiveAssetRoot(s_ActiveProject.assetPath);
+    const Result<void> cookedManifest = ProjectContext::SetCookedAssetRoot(runtimeRoot / "Cooked");
+    if (!cookedManifest)
+    {
+        ProjectContext::ClearCookedAssetRoot();
+        std::cerr << "[Runtime] Cooked asset manifest unavailable: " << cookedManifest.Error().message << "\n";
+    }
     std::filesystem::current_path(runtimeRoot);
 }
 

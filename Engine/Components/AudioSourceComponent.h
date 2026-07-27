@@ -8,7 +8,8 @@ enum class AudioBus
     Music,
     SFX,
     UI,
-    Ambience
+    Ambience,
+    Voice
 };
 
 struct AudioSourceComponent
@@ -22,6 +23,8 @@ struct AudioSourceComponent
     float minDistance = 1.0f;
     float maxDistance = 30.0f;
     AudioBus bus = AudioBus::SFX;
+    int priority = 50;
+    bool streaming = false;
     bool enabled = true;
     bool playing = false;
     bool paused = false;

@@ -10,10 +10,12 @@
 #include "../ECS/ComponentManager.h"
 #include "../ECS/EntityManager.h"
 #include "../TransformSystem.h"
+#include "../Navigation/NavMesh.h"
 
 class NavigationSystem
 {
 public:
+    static void SetNavMesh(const NavMesh* navMesh) { s_NavMesh = navMesh; }
     static std::vector<Entity> FindPath(
         const EntityManager& entities,
         ComponentManager& components,
@@ -133,18 +135,34 @@ public:
                 continue;
             }
 
+            auto& transform = components.GetComponent<TransformComponent>(entity);
+            agent.repathTimer -= dt;
+            if (s_NavMesh != nullptr && s_NavMesh->IsReady() && agent.repathTimer <= 0.0f &&
+                (agent.mode == NavAgentMode::Follow || agent.mode == NavAgentMode::Chase) && agent.targetEntity &&
+                entities.IsAlive(agent.targetEntity) && components.HasComponent<TransformComponent>(agent.targetEntity))
+            {
+                const auto& destination = components.GetComponent<TransformComponent>(agent.targetEntity).position;
+                agent.pathPoints = s_NavMesh->FindPath(transform.position, destination);
+                agent.currentPathPoint = agent.pathPoints.size() > 1 ? 1u : 0u;
+                agent.repathTimer = std::max(agent.repathInterval, 0.05f);
+            }
+
             Vec3* target = ResolveTarget(agent, entities, components);
             if (target == nullptr)
             {
                 continue;
             }
 
-            auto& transform = components.GetComponent<TransformComponent>(entity);
             const Vec3 delta{ target->x - transform.position.x, target->y - transform.position.y, target->z - transform.position.z };
             const float distance = std::sqrt(delta.x * delta.x + delta.y * delta.y + delta.z * delta.z);
             if (distance <= agent.stoppingDistance)
             {
-                AdvanceWaypoint(agent);
+                if (!agent.pathPoints.empty())
+            {
+                if (agent.currentPathPoint + 1 < agent.pathPoints.size()) ++agent.currentPathPoint;
+                else agent.pathPoints.clear();
+            }
+            else AdvanceWaypoint(agent);
                 continue;
             }
 
@@ -157,6 +175,8 @@ public:
     }
 
 private:
+    inline static const NavMesh* s_NavMesh = nullptr;
+
     static bool IsWaypoint(const EntityManager& entities, ComponentManager& components, const Entity entity)
     {
         return entities.IsAlive(entity) &&
@@ -165,6 +185,12 @@ private:
 
     static Vec3* ResolveTarget(NavAgentComponent& agent, const EntityManager& entities, ComponentManager& components)
     {
+        if (!agent.pathPoints.empty())
+        {
+            if (agent.currentPathPoint >= agent.pathPoints.size()) agent.currentPathPoint = static_cast<uint32_t>(agent.pathPoints.size() - 1);
+            return &agent.pathPoints[agent.currentPathPoint];
+        }
+
         if ((agent.mode == NavAgentMode::Follow || agent.mode == NavAgentMode::Chase) &&
             agent.targetEntity &&
             entities.IsAlive(agent.targetEntity) &&

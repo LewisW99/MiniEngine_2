@@ -30,6 +30,7 @@
 #include "../Engine/AssetDatabase/AssetImporter.h"
 #include "../Engine/ConfigReader.h"
 #include "../Engine/EngineProfile.h"
+#include "../Engine/EventBus.h"
 #include "../Engine/ProjectContext.h"
 #include "../Engine/TransformSystem.h"
 #include "../Engine/Version.h"
@@ -39,6 +40,7 @@
 #include "../Engine/Components/MeshComponent.h"
 #include "../Engine/Components/ParticleEffectComponent.h"
 #include "../Engine/Components/PostProcessVolumeComponent.h"
+#include "../Engine/Components/Physics/PhysicsComponent.h"
 #include "../Engine/Components/RuntimeUIComponent.h"
 #include "../Engine/Components/ScenePersistenceComponent.h"
 #include "../Engine/Components/StaticSceneComponent.h"
@@ -49,13 +51,26 @@
 #include "../Engine/Runtime/SceneTransitionManager.h"
 #include "../Engine/Scripting/ScriptComponent.h"
 #include "../Engine/Scripting/ScriptSystem.h"
+#include "../Engine/Scripting/ScriptApiRegistry.h"
 #include "../Engine/Scripting/VisualScriptRuntime.h"
 #include "../Engine/ECS/ComponentManager.h"
 #include "../Engine/ECS/ComponentArray.h"
 #include "../Engine/ECS/EntityManager.h"
 #include "../Engine/ECS/EntityMeta.h"
 #include "../Engine/JobSystem.h"
+#include "../Engine/Core/EngineResult.h"
+#include "../Engine/Assets/CookedAssetFormat.h"
+#include "../Engine/Assets/CookedAssetManifest.h"
+#include "../Engine/Serialization/AtomicJsonFile.h"
+#include "../Engine/Serialization/RegisteredComponentSerializers.h"
+#include "../Engine/Core/Profiling/CpuProfiler.h"
+#include "../Engine/Editor/Design/EditorTheme.h"
+#include "../Engine/Editor/Design/EditorLayout.h"
+#include "../Engine/Editor/Design/EditorWorkspace.h"
 #include "AllocatorTests.h"
+#include "Phase7And8Tests.h"
+#include "Phase11And12Tests.h"
+#include "Phase13And14Tests.h"
 #include "TestHarness.h"
 
 struct TestComponent
@@ -129,6 +144,20 @@ bool RunComponentManagerLifecycleTests()
     entities.DestroyEntity(entity);
     passed = Expect(!components.HasComponent<SecondTestComponent>(entity), "ComponentManager destroys all entity components") && passed;
 
+    return passed;
+}
+
+bool RunResultAndDynamicEntityTests()
+{
+    const Result<int> value = Result<int>::Success(7);
+    const Result<int> failure = Result<int>::Failure(EngineError::InvalidArgument("bad input", "test"));
+    EntityManager entities(1);
+    const Entity first = entities.CreateEntity();
+    const Entity second = entities.CreateEntity();
+    bool passed = Expect(value && value.Value() == 7, "Result carries success values");
+    passed = Expect(!failure && failure.Error().code == EngineErrorCode::InvalidArgument, "Result carries recoverable errors") && passed;
+    passed = Expect(first != second && entities.IsAlive(first) && entities.IsAlive(second), "EntityManager grows beyond initial capacity") && passed;
+    passed = Expect(entities.GetMaxEntities() >= 2 && entities.GetLivingCount() == 2, "EntityManager reports grown capacity and live count") && passed;
     return passed;
 }
 
@@ -401,9 +430,61 @@ bool RunJobSystemTests()
 
         passed = Expect(completed.load(std::memory_order_relaxed) == 8, "JobSystem shutdown drains pending jobs") && passed;
     }
+    {
+        JobSystem jobs(1);
+        JobHandle failed = jobs.CreateJob([]() { throw std::runtime_error("expected job failure"); });
+        jobs.Run(failed);
+        jobs.Wait(failed);
+        passed = Expect(failed.HasException(), "JobSystem completes and captures thrown task exceptions") && passed;
+
+        std::atomic<int> executed{ 0 };
+        JobHandle cancelled = jobs.CreateJob([&executed]() { executed.fetch_add(1, std::memory_order_relaxed); });
+        jobs.Cancel(cancelled);
+        jobs.Run(cancelled);
+        jobs.Wait(cancelled);
+        passed = Expect(cancelled.IsCancelled() && executed.load(std::memory_order_relaxed) == 0, "JobSystem cancels work before execution") && passed;
+    }
+    {
+        JobSystem jobs(2);
+        std::atomic<int> total{ 0 };
+        JobHandle batches = jobs.ParallelFor(100, 13, [&total](const std::size_t index) { total.fetch_add(static_cast<int>(index + 1), std::memory_order_relaxed); }, JobPriority::FrameCritical);
+        jobs.Wait(batches);
+        passed = Expect(total.load(std::memory_order_relaxed) == 5050, "JobSystem ParallelFor batches complete through worker-assisted wait") && passed;
+
+        JobHandle failed = jobs.CreateJob([]() { throw std::runtime_error("propagated failure"); });
+        jobs.Run(failed);
+        jobs.Wait(failed);
+        bool rethrown = false;
+        try { jobs.RethrowIfFailed(failed); } catch (const std::runtime_error&) { rethrown = true; }
+        passed = Expect(rethrown, "JobSystem explicitly propagates captured task exceptions") && passed;
+    }
+
 
     return passed;
 }
+
+bool RunProfilerFoundationTests()
+{
+    CpuProfiler& profiler = CpuProfiler::Instance();
+    profiler.Clear();
+    profiler.RecordFrame(10.0);
+    profiler.RecordFrame(20.0);
+    profiler.RecordFrame(30.0);
+    profiler.SetCounter("entities", 42);
+    { MINIENGINE_PROFILE_ZONE("ProfilerFoundationTest"); }
+    const FrameTimingSummary summary = profiler.GetFrameSummary();
+    const std::filesystem::path trace = std::filesystem::current_path() / "cpu_profile_test.json";
+    bool passed = Expect(summary.minimumMs == 10.0 && summary.averageMs == 20.0 && summary.maximumMs == 30.0, "CPU profiler reports frame timing summary");
+    passed = Expect(profiler.ExportChromeTrace(trace.string()), "CPU profiler exports Chrome trace JSON") && passed;
+    std::ifstream file(trace);
+    const json traceJson = json::parse(file, nullptr, false);
+    passed = Expect(!traceJson.is_discarded() && traceJson.contains("traceEvents"), "CPU profiler trace is valid JSON") && passed;
+    std::error_code ec;
+    std::filesystem::remove(trace, ec);
+    profiler.Clear();
+    return passed;
+}
+
 
 std::filesystem::path PrepareTestRoot(const std::string& name)
 {
@@ -629,7 +710,11 @@ bool RunEditorSceneFeatureSerializationTests()
     light.mode = LightMode::Mixed;
     light.shadowMode = ShadowMode::Soft;
     light.range = 22.0f;
+    light.spotInnerAngle = 24.0f;
     light.spotAngle = 38.0f;
+    light.shadowBias = 0.003f;
+    light.shadowNormalBias = 0.04f;
+    light.shadowResolution = 2048;
     light.includeInBake = true;
     light.lightmapSize = 1024;
     components.AddComponent(entity, light);
@@ -644,7 +729,12 @@ bool RunEditorSceneFeatureSerializationTests()
     post.exposure = 1.4f;
     post.contrast = 1.2f;
     post.saturation = 0.8f;
+    post.bloom = true;
+    post.bloomThreshold = 1.75f;
+    post.bloomSoftKnee = 0.4f;
     post.vignette = true;
+    post.fxaa = false;
+    post.overrides = static_cast<unsigned int>(PostProcessOverride::Exposure | PostProcessOverride::Bloom);
     post.toneMapping = ToneMappingMode::ACES;
     components.AddComponent(entity, post);
 
@@ -704,7 +794,8 @@ bool RunEditorSceneFeatureSerializationTests()
         passed = Expect(loadedLight.type == LightType::Spot &&
             loadedLight.mode == LightMode::Mixed &&
             loadedLight.shadowMode == ShadowMode::Soft &&
-            loadedLight.lightmapSize == 1024,
+            loadedLight.spotInnerAngle == 24.0f && loadedLight.shadowBias == 0.003f &&
+            loadedLight.shadowResolution == 2048 && loadedLight.lightmapSize == 1024,
             "Feature scene preserves light type/mode/shadow/bake fields") && passed;
     }
 
@@ -712,7 +803,8 @@ bool RunEditorSceneFeatureSerializationTests()
     {
         const auto& loadedPost = components.GetComponent<PostProcessVolumeComponent>(loaded);
         passed = Expect(loadedPost.toneMapping == ToneMappingMode::ACES &&
-            loadedPost.vignette,
+            loadedPost.vignette && loadedPost.bloomThreshold == 1.75f && !loadedPost.fxaa &&
+            loadedPost.overrides == static_cast<unsigned int>(PostProcessOverride::Exposure | PostProcessOverride::Bloom),
             "Feature scene preserves post-process settings") && passed;
     }
 
@@ -890,6 +982,8 @@ bool RunSceneTransitionPersistenceTests()
     SceneSerializer::RegisterSceneComponentTypes(components);
     SceneTransitionResult firstLoad = transitions.LoadScene(sceneA, entities, components, meta);
     SceneTransitionResult secondLoad = transitions.LoadScene(sceneB, entities, components, meta);
+    if (!firstLoad.success) std::cerr << "[SceneTransitionTest] first: " << firstLoad.message << "\n";
+    if (!secondLoad.success) std::cerr << "[SceneTransitionTest] second: " << secondLoad.message << "\n";
 
     const Entity restored = FindEntityByName(entities, meta, "Persistent Player");
     bool passed = Expect(firstLoad.success && secondLoad.success, "Scene transition manager loads scenes");
@@ -1014,6 +1108,164 @@ bool RunAssetThumbnailCacheTests()
     return passed;
 }
 
+bool RunPhase4MetadataTests()
+{
+    ComponentManager components;
+    components.RegisterComponent<TransformComponent>("TransformComponent");
+    const ComponentMetadata* metadata = components.GetMetadata<TransformComponent>();
+    bool passed = Expect(metadata != nullptr, "Component metadata is registered with the component");
+    if (metadata != nullptr)
+    {
+        passed = Expect(metadata->stableGuid.size() == 36 && metadata->stableGuid == MakeStableComponentGuid("TransformComponent"),
+            "Component metadata has a deterministic stable type GUID") && passed;
+        passed = Expect(metadata->category == "Core" && metadata->fields.size() == 3,
+            "Shared metadata exposes category and Transform fields") && passed;
+        std::unordered_set<ComponentFieldId> fieldIds;
+        for (const auto& field : metadata->fields) fieldIds.insert(field.id);
+        passed = Expect(fieldIds.size() == metadata->fields.size() && !fieldIds.contains(0),
+            "Registered fields have distinct stable IDs") && passed;
+        passed = Expect(metadata->fields[0].luaWritable && metadata->fields[0].graphEligible,
+            "Field metadata shares Lua and graph eligibility") && passed;
+    }
+
+    const auto serializers = RegisteredComponentSerializers::Builtins().Entries();
+    passed = Expect(serializers.size() >= 2 && serializers[0].stableTypeGuid.size() == 36,
+        "Scene and prefab share registered component serializers") && passed;
+    return passed;
+}
+
+bool RunCookedAssetInfrastructureTests()
+{
+    const std::filesystem::path root = PrepareTestRoot("CookedAssets");
+    const std::filesystem::path source = root / "source.lua";
+    {
+        std::ofstream file(source, std::ios::binary);
+        file << "return { cooked = true }\n";
+    }
+
+    const std::filesystem::path cookedRootA = root / "CookedA";
+    const std::filesystem::path cookedRootB = root / "CookedB";
+    const std::string guid = "11111111-aaaa-4444-bbbb-222222222222";
+    const std::filesystem::path outputA = cookedRootA / "Data" / (guid + ".cooked");
+    const std::filesystem::path outputB = cookedRootB / "Data" / (guid + ".cooked");
+    bool passed = Expect(CookedAssetFormat::Write(source, outputA, CookedAssetKind::LuaBytecode).Succeeded(),
+        "Cooked asset writer creates a versioned envelope");
+    passed = Expect(CookedAssetFormat::Write(source, outputB, CookedAssetKind::LuaBytecode).Succeeded(),
+        "Cooked asset writer is repeatable") && passed;
+    const auto valid = CookedAssetFormat::Validate(outputA);
+    passed = Expect(valid && valid.Value() == CookedAssetKind::LuaBytecode,
+        "Cooked asset reader validates version, kind, and payload length") && passed;
+
+    CookedAssetManifest manifest;
+    manifest.assets.push_back({ guid, "Script", "source.lua", "source-hash", "settings-hash",
+        "Data/" + guid + ".cooked", "output-hash", 1, {} });
+    passed = Expect(manifest.SaveAtomic(cookedRootA / "cooked_assets.json").Succeeded(),
+        "Cooked manifest publishes atomically") && passed;
+    passed = Expect(manifest.SaveAtomic(cookedRootB / "cooked_assets.json").Succeeded(),
+        "Cooked manifest publishes a second deterministic copy") && passed;
+
+    auto readText = [](const std::filesystem::path& path) {
+        std::ifstream file(path, std::ios::binary);
+        return std::string(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
+        };
+    passed = Expect(readText(cookedRootA / "cooked_assets.json") == readText(cookedRootB / "cooked_assets.json") &&
+        readText(outputA) == readText(outputB), "Identical input produces byte-identical cooked outputs and manifests") && passed;
+
+    const Result<void> contextLoaded = ProjectContext::SetCookedAssetRoot(cookedRootA);
+    const auto resolved = ProjectContext::ResolveCookedAsset(guid);
+    passed = Expect(contextLoaded && resolved && resolved.Value().lexically_normal() == outputA.lexically_normal(),
+        "Runtime resolves GUIDs through a package-relative cooked manifest") && passed;
+    ProjectContext::ClearCookedAssetRoot();
+
+    CookedAssetManifest missingDependency = manifest;
+    missingDependency.assets[0].dependencies = { "missing-guid" };
+    passed = Expect(!missingDependency.Validate() && missingDependency.Validate().Error().code == EngineErrorCode::Asset,
+        "Cooked manifest reports missing dependencies") && passed;
+
+    CookedAssetManifest cycle;
+    cycle.assets.push_back({ "a", "Script", "a", "", "", "Data/a.cooked", "", 1, { "b" } });
+    cycle.assets.push_back({ "b", "Script", "b", "", "", "Data/b.cooked", "", 1, { "a" } });
+    passed = Expect(!cycle.Validate(), "Cooked manifest rejects cyclic dependencies") && passed;
+
+    CookedAssetManifest escaping = manifest;
+    escaping.assets[0].outputPath = "../outside.cooked";
+    passed = Expect(!escaping.Resolve(cookedRootA, guid), "Cooked resolver rejects paths outside the read-only package root") && passed;
+
+    {
+        std::ofstream interrupted(cookedRootA / "cooked_assets.json.tmp", std::ios::trunc);
+        interrupted << "{ interrupted";
+    }
+    for (int save = 0; save < 5; ++save)
+    {
+        manifest.profile = "runtime-" + std::to_string(save);
+        passed = Expect(manifest.SaveAtomic(cookedRootA / "cooked_assets.json").Succeeded(),
+            "Atomic save recovers from an interrupted temporary file") && passed;
+    }
+    std::size_t recoveryCount = 0;
+    for (const auto& entry : std::filesystem::directory_iterator(cookedRootA))
+        if (entry.path().filename().string().rfind("cooked_assets.json.recovery.", 0) == 0) ++recoveryCount;
+    passed = Expect(recoveryCount <= 3, "Atomic save bounds timestamped recovery retention") && passed;
+
+    const std::filesystem::path malformed = root / "malformed_manifest.json";
+    {
+        std::ofstream file(malformed);
+        file << "not-json";
+    }
+    passed = Expect(!CookedAssetManifest::Load(malformed), "Cooked manifest parser safely rejects malformed input") && passed;
+
+    std::error_code ec;
+    std::filesystem::remove_all(root, ec);
+    return passed;
+}
+
+bool RunAssetDependencyGraphTests()
+{
+    const std::filesystem::path root = PrepareTestRoot("AssetDependencyGraph");
+    const std::filesystem::path assets = root / "Assets";
+    std::filesystem::create_directories(assets);
+    const std::filesystem::path a = assets / "A.lua";
+    const std::filesystem::path b = assets / "B.lua";
+    { std::ofstream file(a); file << "return 'a'\n"; }
+    { std::ofstream file(b); file << "return 'b'\n"; }
+
+    WriteAssetMetadata(a, "asset-a", "Assets/A.lua", "Script");
+    WriteAssetMetadata(b, "asset-b", "Assets/B.lua", "Script");
+    json metaA = ReadJsonFileForTest(a.string() + ".meta");
+    json metaB = ReadJsonFileForTest(b.string() + ".meta");
+    metaA["dependencies"] = { "asset-b", "missing-asset" };
+    metaB["dependencies"] = { "asset-a" };
+    WriteJsonFile(a.string() + ".meta", metaA);
+    WriteJsonFile(b.string() + ".meta", metaB);
+
+    AssetDatabase database;
+    database.SetRootPath(root);
+    database.Scan(assets.string());
+    bool hasMissing = false;
+    bool hasCycle = false;
+    for (const std::string& warning : database.GetWarnings())
+    {
+        hasMissing = hasMissing || warning.find("Missing dependency") != std::string::npos;
+        hasCycle = hasCycle || warning.find("Cyclic dependency") != std::string::npos;
+    }
+    bool passed = Expect(hasMissing, "Asset graph reports a missing dependency");
+    passed = Expect(hasCycle, "Asset graph reports a dependency cycle") && passed;
+    passed = Expect(database.FindByGuid("asset-a") != nullptr && database.GetDependants("asset-a").size() == 1,
+        "Asset graph supports GUID lookup and reverse dependencies") && passed;
+
+    const AssetInfo* assetA = database.FindByGuid("asset-a");
+    std::filesystem::file_time_type before{};
+    if (assetA != nullptr) before = std::filesystem::last_write_time(root / assetA->importCachePath);
+    database.Scan(assets.string());
+    assetA = database.FindByGuid("asset-a");
+    passed = Expect(assetA != nullptr && std::filesystem::last_write_time(root / assetA->importCachePath) == before,
+        "Unchanged source/settings/importer inputs reuse the import cache") && passed;
+
+    std::error_code ec;
+    std::filesystem::remove_all(root, ec);
+    return passed;
+}
+
+
 bool RunScriptIsolationTests()
 {
     const std::filesystem::path root = PrepareTestRoot("Scripts");
@@ -1084,6 +1336,272 @@ bool RunScriptIsolationTests()
         "ScriptSystem calls named UI callbacks from script B environment") && passed;
 
     scripts.Shutdown();
+    ProjectContext::ClearActiveProjectRoot();
+    std::error_code ec;
+    std::filesystem::remove_all(root, ec);
+    return passed;
+}
+
+bool RunEditorDesignSystemTests()
+{
+    bool passed = true;
+    const bool ownsContext = ImGui::GetCurrentContext() == nullptr;
+    if (ownsContext) ImGui::CreateContext();
+
+    EditorThemeSettings settings;
+    settings.dpiScale = 9.0f;
+    settings.highContrast = true;
+    settings.density = EditorDensity::Comfortable;
+    EditorTheme::Apply(settings);
+    passed = Expect(EditorTheme::Sanitize(settings).dpiScale == EditorTheme::MaximumDpiScale,
+        "Editor theme clamps unsafe DPI scaling") && passed;
+    passed = Expect(ImGui::GetStyle().WindowRounding > 0.0f &&
+        EditorTheme::Color(EditorColorRole::Accent).x > 0.0f,
+        "Editor theme replaces default ImGui styling with semantic tokens") && passed;
+    passed = Expect(EditorLayout::Presets().size() == 7,
+        "Editor exposes all roadmap layout presets") && passed;
+    passed = Expect(EditorLayout::IsSafeViewport(-20.0f, -20.0f, 400.0f, 300.0f, 1280.0f, 720.0f) &&
+        !EditorLayout::IsSafeViewport(2000.0f, 2000.0f, 200.0f, 100.0f, 1280.0f, 720.0f),
+        "Editor layout recovery identifies off-screen windows") && passed;
+
+    const std::filesystem::path root = PrepareTestRoot("EditorDesign");
+    const auto preferences = root / "Config" / "editor_preferences.json";
+    passed = Expect(EditorTheme::Save(preferences, settings), "Editor preferences save per project") && passed;
+    EditorThemeSettings loaded;
+    passed = Expect(EditorTheme::Load(preferences, loaded) && loaded.highContrast &&
+        loaded.density == EditorDensity::Comfortable,
+        "Editor preferences reload accessibility choices") && passed;
+
+    const auto ini = EditorLayout::ProjectIniPath(root);
+    std::filesystem::create_directories(ini.parent_path());
+    {
+        std::ofstream invalid(ini);
+        invalid << "not an imgui layout";
+    }
+    passed = Expect(!EditorLayout::ValidateOrQuarantine(ini) &&
+        std::filesystem::exists(ini.string() + ".invalid"),
+        "Invalid project layouts are quarantined for safe reset") && passed;
+
+    EditorWorkspace workspace;
+    const Entity parent{ 1, 1 };
+    const Entity child{ 2, 1 };
+    const Entity grandchild{ 3, 1 };
+    passed = Expect(workspace.Reparent(child, parent) && workspace.Reparent(grandchild, child),
+        "Hierarchy accepts valid parent chains") && passed;
+    passed = Expect(!workspace.Reparent(parent, grandchild),
+        "Hierarchy rejects circular drag reparenting") && passed;
+    workspace.Select(parent, false);
+    workspace.Select(child, true);
+    passed = Expect(workspace.Selection().size() == 2,
+        "Hierarchy supports additive multi-selection") && passed;
+
+    std::error_code ec;
+    std::filesystem::remove_all(root, ec);
+    if (ownsContext) ImGui::DestroyContext();
+    return passed;
+}
+
+bool RunPhase6LuaRuntimeTests()
+{
+    const std::filesystem::path root = PrepareTestRoot("Phase6Lua");
+    const std::filesystem::path scriptsRoot = root / "Assets" / "Scripts";
+    std::filesystem::create_directories(scriptsRoot);
+    const std::filesystem::path lifecyclePath = scriptsRoot / "Lifecycle.lua";
+    const std::string lifecycleSource =
+        "State.order = State.order or ''\n"
+        "local function mark(value) State.order = State.order .. value end\n"
+        "function OnCreate(self) mark('C') end\n"
+        "function OnEnable(self) mark('E') end\n"
+        "function OnStart(self) mark('S') end\n"
+        "function OnUpdate(self, dt) mark('U') end\n"
+        "function OnFixedUpdate(self, dt) mark('F') end\n"
+        "function OnDisable(self) mark('D') end\n"
+        "function OnDestroy(self) mark('X') end\n"
+        "function OnCollisionEnter(self, other) mark('c') end\n"
+        "function OnCollisionStay(self, other) mark('s') end\n"
+        "function OnCollisionExit(self, other) mark('x') end\n"
+        "function OnTriggerEnter(self, other) mark('t') end\n"
+        "function OnTriggerStay(self, other) mark('r') end\n"
+        "function OnTriggerExit(self, other) mark('q') end\n"
+        "function OnInput(self, action) State.input = action; mark('I') end\n"
+        "function OnEvent(self, name, payload) State.event = name .. ':' .. payload; mark('V') end\n";
+    { std::ofstream file(lifecyclePath); file << lifecycleSource; }
+
+    ProjectContext::SetActiveProjectRoot(root);
+    ProjectContext::SetActiveAssetRoot(root / "Assets");
+    EventBus::Clear();
+    EntityManager entities(16);
+    ComponentManager components;
+    components.RegisterComponent<ScriptComponent>("ScriptComponent");
+    components.RegisterComponent<TagComponent>("TagComponent");
+    components.RegisterComponent<TransformComponent>("TransformComponent");
+    components.RegisterComponent<PhysicsComponent>("PhysicsComponent");
+    ScriptSystem scripts;
+    ScriptSecurityPolicy policy;
+    policy.instructionBudget = 20000;
+    scripts.ConfigureSecurity(policy);
+    scripts.Init(&components, &entities);
+
+    auto makeScriptEntity = [&](const std::string& path)
+        {
+            const Entity entity = entities.CreateEntity();
+            ScriptComponent component; component.ScriptPath = path;
+            components.AddComponent(entity, component);
+            auto& stored = components.GetComponent<ScriptComponent>(entity);
+            scripts.LoadScript(stored);
+            return entity;
+        };
+
+    const Entity first = makeScriptEntity("Assets/Scripts/Lifecycle.lua");
+    const Entity second = makeScriptEntity("Assets/Scripts/Lifecycle.lua");
+    bool passed = Expect(scripts.GetCompileCount() == 1 && scripts.GetCompiledChunkCount() == 1,
+        "Unchanged Lua source is compiled once and reused across instances");
+    auto& firstScript = components.GetComponent<ScriptComponent>(first);
+    scripts.BeginFrame();
+    scripts.Update(first, firstScript, 0.016f);
+    scripts.FixedUpdate(first, firstScript, 1.0f / 60.0f);
+    scripts.NotifyInput(first, firstScript, "Interact");
+    scripts.NotifyEvent(first, firstScript, "DoorOpened", "crypt");
+    scripts.EndFrame();
+    auto state = nlohmann::json::parse(scripts.GetSerializableStateJson(firstScript));
+    passed = Expect(state.value("order", "") == "CESUFIV" && state.value("input", "") == "Interact" &&
+        state.value("event", "") == "DoorOpened:crypt",
+        "Lua lifecycle, fixed update, input, and event callbacks have documented ordering") && passed;
+
+    const Entity collisionOther = entities.CreateEntity();
+    PhysicsComponent collisionState;
+    collisionState.overlappingEntities = { collisionOther.id };
+    collisionState.collisionEntities = { collisionOther.id };
+    collisionState.triggerEntities = { collisionOther.id };
+    components.AddComponent(first, collisionState);
+    scripts.Update(first, firstScript, 0.0f);
+    scripts.Update(first, firstScript, 0.0f);
+    auto& liveCollisionState = components.GetComponent<PhysicsComponent>(first);
+    liveCollisionState.overlappingEntities.clear();
+    liveCollisionState.collisionEntities.clear();
+    liveCollisionState.triggerEntities.clear();
+    scripts.Update(first, firstScript, 0.0f);
+    state = nlohmann::json::parse(scripts.GetSerializableStateJson(firstScript));
+    passed = Expect(state.value("order", "").ends_with("UctrUsrUxq"),
+        "Collision and trigger enter/stay/exit callbacks follow overlap transitions") && passed;
+
+    scripts.SetScriptEnabled(first, firstScript, false);
+    scripts.SetScriptEnabled(first, firstScript, true);
+    state = nlohmann::json::parse(scripts.GetSerializableStateJson(firstScript));
+    passed = Expect(state.value("order", "").ends_with("DE"),
+        "Lua disable and re-enable callbacks execute exactly once") && passed;
+
+    { std::ofstream file(lifecyclePath); file << lifecycleSource << "-- hot reload\n"; }
+    std::error_code timeError;
+    std::filesystem::last_write_time(lifecyclePath,
+        std::filesystem::file_time_type::clock::now() + std::chrono::seconds(2), timeError);
+    const std::string stateBeforeReload = scripts.GetSerializableStateJson(firstScript);
+    scripts.LoadScript(firstScript);
+    passed = Expect(scripts.GetCompileCount() == 2 && scripts.GetSerializableStateJson(firstScript) == stateBeforeReload,
+        "Successful hot reload preserves explicitly serializable State and recompiles changed input") && passed;
+
+    { std::ofstream file(lifecyclePath); file << "function OnUpdate(\n"; }
+    std::filesystem::last_write_time(lifecyclePath,
+        std::filesystem::file_time_type::clock::now() + std::chrono::seconds(4), timeError);
+    scripts.AutoReloadModifiedScripts(entities, components);
+    passed = Expect(firstScript.Enabled && !firstScript.HasError && scripts.GetSerializableStateJson(firstScript) == stateBeforeReload,
+        "Failed hot reload keeps the previous live script and state") && passed;
+
+    const std::filesystem::path sandboxPath = scriptsRoot / "Sandbox.lua";
+    { std::ofstream file(sandboxPath); file <<
+        "function OnCreate(self) State.safe = os == nil and io == nil and package == nil and debug == nil end\n"; }
+    const Entity sandboxEntity = makeScriptEntity("Assets/Scripts/Sandbox.lua");
+    auto& sandboxScript = components.GetComponent<ScriptComponent>(sandboxEntity);
+    scripts.Update(sandboxEntity, sandboxScript, 0.0f);
+    passed = Expect(nlohmann::json::parse(scripts.GetSerializableStateJson(sandboxScript)).value("safe", false),
+        "Default Lua sandbox removes file, process, package, and debug access") && passed;
+
+    const std::filesystem::path destroyPath = scriptsRoot / "Destroy.lua";
+    { std::ofstream file(destroyPath); file << "function OnUpdate(self, dt) Entity.Destroy(self) end\n"; }
+    const Entity doomed = makeScriptEntity("Assets/Scripts/Destroy.lua");
+    auto& doomedScript = components.GetComponent<ScriptComponent>(doomed);
+    scripts.BeginFrame(); scripts.Update(doomed, doomedScript, 0.016f);
+    passed = Expect(entities.IsAlive(doomed), "Entity destruction requested in a callback is deferred") && passed;
+    scripts.EndFrame();
+    passed = Expect(!entities.IsAlive(doomed), "Deferred structural mutation flushes at the frame safe point") && passed;
+
+    const std::filesystem::path budgetPath = scriptsRoot / "Budget.lua";
+    { std::ofstream file(budgetPath); file << "function OnUpdate(self, dt) while true do end end\n"; }
+    const Entity budgetEntity = makeScriptEntity("Assets/Scripts/Budget.lua");
+    auto& budgetScript = components.GetComponent<ScriptComponent>(budgetEntity);
+    scripts.Update(budgetEntity, budgetScript, 0.016f);
+    passed = Expect(budgetScript.HasError && budgetScript.LastError.find("instruction budget") != std::string::npos &&
+        scripts.GetDebuggerSnapshot().paused && !scripts.GetDebuggerSnapshot().callStack.empty(),
+        "Instruction budget stops runaway scripts and captures debugger context") && passed;
+    scripts.ResumeDebugger();
+
+    bool apiParity = true;
+    for (const auto& function : ScriptApiRegistry::Functions())
+        apiParity = scripts.IsApiFunctionBound(function.QualifiedName()) && apiParity;
+    passed = Expect(apiParity, "Generated scripting metadata matches every runtime binding") && passed;
+    const auto docsPath = root / "Generated" / "LUA_API.md";
+    const auto stubPath = root / "Generated" / "MiniEngine.lua";
+    auto readText = [](const std::filesystem::path& path)
+        { std::ifstream file(path); return std::string(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()); };
+    passed = Expect(scripts.GenerateApiArtifacts(docsPath, stubPath) &&
+        readText(docsPath).find("Transform.SetPosition") != std::string::npos &&
+        readText(stubPath).find("Transform = {}") != std::string::npos,
+        "Lua documentation and language-server stubs generate from shared metadata") && passed;
+    const bool runtimeOnlyApi = std::all_of(ScriptApiRegistry::Functions().begin(), ScriptApiRegistry::Functions().end(),
+        [](const ScriptApiFunctionMetadata& function) { return function.runtimeAvailable && function.module != "Editor"; });
+    passed = Expect(runtimeOnlyApi, "Packaged Lua API contains no editor-only host functions") && passed;
+
+    const std::filesystem::path graphPath = root / "Assets" / "Interop.graph.json";
+    {
+        nlohmann::json graph = { { "events", { { "Ping", nlohmann::json::array({
+            { { "type", "Translate" }, { "delta", { 2.0f, 0.0f, 0.0f } }, { "deltaTime", false } }
+        }) } } } };
+        std::ofstream file(graphPath); file << graph.dump(2);
+    }
+    const std::filesystem::path publisherPath = scriptsRoot / "Publisher.lua";
+    { std::ofstream file(publisherPath); file << "function OnUpdate(self, dt) Graph.Publish('Ping', 'lua') end\n"; }
+    const Entity graphEntity = entities.CreateEntity();
+    components.AddComponent(graphEntity, TransformComponent{});
+    ScriptComponent graphScript; graphScript.LogicMode = ScriptLogicMode::Visual; graphScript.VisualGraphPath = "Assets/Interop.graph.json";
+    components.AddComponent(graphEntity, graphScript); scripts.LoadScript(components.GetComponent<ScriptComponent>(graphEntity));
+    const Entity publisher = makeScriptEntity("Assets/Scripts/Publisher.lua");
+    scripts.Update(publisher, components.GetComponent<ScriptComponent>(publisher), 0.016f);
+    passed = Expect(components.GetComponent<TransformComponent>(graphEntity).position.x == 2.0f,
+        "GraphCallable Lua event reaches the visual graph with shared entity semantics") && passed;
+
+    const std::size_t baselineMemory = scripts.GetLuaMemoryBytes();
+    for (int iteration = 0; iteration < 500; ++iteration)
+    {
+        if (!components.GetComponent<ScriptComponent>(publisher).HasError)
+            scripts.Update(publisher, components.GetComponent<ScriptComponent>(publisher), 0.001f);
+    }
+    const std::size_t finalMemory = scripts.GetLuaMemoryBytes();
+    passed = Expect(finalMemory < baselineMemory + 8u * 1024u * 1024u,
+        "Long-running Lua callbacks remain within the scripting memory budget") && passed;
+
+    scripts.Shutdown();
+    EventBus::Clear();
+
+    const std::filesystem::path trustedPath = scriptsRoot / "Trusted.lua";
+    { std::ofstream file(trustedPath); file <<
+        "function OnCreate(self) State.trusted = os ~= nil and io ~= nil and package ~= nil and debug ~= nil end\n"; }
+    EntityManager trustedEntities(4);
+    ComponentManager trustedComponents;
+    trustedComponents.RegisterComponent<ScriptComponent>("ScriptComponent");
+    ScriptSystem trustedScripts;
+    ScriptSecurityPolicy trustedPolicy; trustedPolicy.trustedProject = true;
+    trustedScripts.ConfigureSecurity(trustedPolicy);
+    trustedScripts.Init(&trustedComponents, &trustedEntities);
+    const Entity trustedEntity = trustedEntities.CreateEntity();
+    ScriptComponent trustedComponent; trustedComponent.ScriptPath = "Assets/Scripts/Trusted.lua";
+    trustedComponents.AddComponent(trustedEntity, trustedComponent);
+    auto& storedTrusted = trustedComponents.GetComponent<ScriptComponent>(trustedEntity);
+    trustedScripts.LoadScript(storedTrusted);
+    trustedScripts.Update(trustedEntity, storedTrusted, 0.0f);
+    passed = Expect(nlohmann::json::parse(trustedScripts.GetSerializableStateJson(storedTrusted)).value("trusted", false),
+        "Trusted project capability elevation is explicit and testable") && passed;
+    trustedScripts.Shutdown();
+    EventBus::Clear();
     ProjectContext::ClearActiveProjectRoot();
     std::error_code ec;
     std::filesystem::remove_all(root, ec);
@@ -2634,8 +3152,10 @@ std::vector<TestSuite> BuildRegressionSuites()
         { "ECS", [] {
             bool passed = true;
             passed = RunComponentArrayClearTests() && passed;
+            passed = RunResultAndDynamicEntityTests() && passed;
             passed = RunComponentManagerLifecycleTests() && passed;
             passed = RunGenerationalEntityTests() && passed;
+            passed = RunPhase4MetadataTests() && passed;
             return passed;
         } },
         { "Serialization", [] {
@@ -2652,19 +3172,32 @@ std::vector<TestSuite> BuildRegressionSuites()
             return passed;
         } },
         { "Jobs", RunJobSystemTests },
+        { "Profiling", RunProfilerFoundationTests },
         { "Project Context", RunProjectContextTests },
         { "Assets", [] {
             bool passed = true;
             passed = RunAssetImporterFailureTests() && passed;
             passed = RunAssetThumbnailCacheTests() && passed;
+            passed = RunAssetDependencyGraphTests() && passed;
+            passed = RunCookedAssetInfrastructureTests() && passed;
             return passed;
         } },
         { "Scripting", [] {
             bool passed = true;
             passed = RunScriptIsolationTests() && passed;
             passed = RunVisualScriptRuntimeTests() && passed;
+            passed = RunPhase6LuaRuntimeTests() && passed;
             return passed;
         } },
+        { "Visual Graph", RunPhase7VisualGraphTests },
+        { "Renderer Foundation", RunPhase8RendererFoundationTests },
+        { "Modern Render Profiles", RunPhase9ModernProfileTests },
+        { "Retro Render Profiles", RunPhase10RetroProfileTests },
+        { "Runtime Lighting and Baking", RunPhase11LightingTests },
+        { "Post Processing and LUTs", RunPhase12PostProcessTests },
+        { "Runtime Gameplay Hardening", RunPhase13GameplayTests },
+        { "Hardware Scalability", RunPhase14ScalabilityTests },
+        { "Editor", RunEditorDesignSystemTests },
         { "Engine Smoke", RunEngineLifecycleSmokeTest },
         { "Templates", RunTemplateRegressionTests },
         { "Machine Tuning", RunMachineTuningRegressionTests }

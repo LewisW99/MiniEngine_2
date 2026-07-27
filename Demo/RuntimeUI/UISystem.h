@@ -2,12 +2,12 @@
 
 #include <imgui.h>
 #include <string>
-#include "../Components/RuntimeUIComponent.h"
-#include "../ECS/ComponentManager.h"
-#include "../ECS/EntityManager.h"
-#include "../EditorConsole.h"
-#include "../EventBus.h"
-#include "../Rendering/ResourceManager.h"
+#include "../../Engine/Components/RuntimeUIComponent.h"
+#include "../../Engine/ECS/ComponentManager.h"
+#include "../../Engine/ECS/EntityManager.h"
+#include "../../Engine/EditorConsole.h"
+#include "../../Engine/EventBus.h"
+#include "../../Engine/Rendering/ResourceManager.h"
 
 class UISystem
 {
@@ -95,6 +95,20 @@ private:
                     ImGui::Dummy(ImVec2(0.0f, 0.0f));
                     break;
                 }
+                case RuntimeUIElementType::Toggle:
+                case RuntimeUIElementType::Slider:
+                case RuntimeUIElementType::Input:
+                {
+                    const ImVec2 previousCursor = ImGui::GetCursorScreenPos();
+                    ImGui::SetCursorScreenPos(screenPosition);
+                    if (ImGui::Button(element.text.c_str(), rect.size))
+                    {
+                        consumedInput = true;
+                        PublishButtonEvent(entity, element);
+                    }
+                    ImGui::SetCursorScreenPos(previousCursor);
+                    break;
+                }
                 case RuntimeUIElementType::Image:
                 {
                     const ImVec2 previousCursor = ImGui::GetCursorScreenPos();
@@ -157,6 +171,20 @@ private:
                     }
                     ImGui::PopStyleColor(4);
                     break;
+                case RuntimeUIElementType::Toggle:
+                case RuntimeUIElementType::Slider:
+                case RuntimeUIElementType::Input:
+                {
+                    const ImVec2 previousCursor = ImGui::GetCursorScreenPos();
+                    ImGui::SetCursorScreenPos(screenPosition);
+                    if (ImGui::Button(element.text.c_str(), rect.size))
+                    {
+                        consumedInput = true;
+                        PublishButtonEvent(entity, element);
+                    }
+                    ImGui::SetCursorScreenPos(previousCursor);
+                    break;
+                }
                 case RuntimeUIElementType::Image:
                 {
                     const GLuint textureId = ResourceManager::GetTexture(element.texturePath);

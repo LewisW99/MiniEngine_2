@@ -1,5 +1,6 @@
 #include "pch.h"
 #include "ThreadPool.h"
+#include <algorithm>
 #include <cstdlib>
 #include <iostream>
 
@@ -56,15 +57,38 @@ ThreadPool::~ThreadPool()
     }
 }
 
-void ThreadPool::Submit(std::function<void()> task)
+bool ThreadPool::Submit(std::function<void()> task, const std::size_t priority)
 {
-    if (m_Stop) return; // guard against post-shutdown submit
-
     {
         std::scoped_lock lock(m_QueueMutex);
-        m_Tasks.push(std::move(task));
+        if (m_Stop) return false;
+        m_Tasks[std::min<std::size_t>(priority, m_Tasks.size() - 1)].push_back(std::move(task));
     }
     m_Condition.notify_one();
+    return true;
+}
+
+bool ThreadPool::TryTakeTask(std::function<void()>& task)
+{
+    std::scoped_lock lock(m_QueueMutex);
+    for (auto& queue : m_Tasks)
+    {
+        if (!queue.empty())
+        {
+            task = std::move(queue.front());
+            queue.pop_front();
+            return true;
+        }
+    }
+    return false;
+}
+
+bool ThreadPool::TryExecuteOne()
+{
+    std::function<void()> task;
+    if (!TryTakeTask(task)) return false;
+    task();
+    return true;
 }
 
 void ThreadPool::WorkerLoop()
@@ -75,13 +99,22 @@ void ThreadPool::WorkerLoop()
 
         {
             std::unique_lock lock(m_QueueMutex);
-            m_Condition.wait(lock, [this] { return m_Stop || !m_Tasks.empty(); });
-
-            if (m_Stop && m_Tasks.empty())
-                return;
-
-            job = std::move(m_Tasks.front());
-            m_Tasks.pop();
+            m_Condition.wait(lock, [this] {
+                return m_Stop || std::any_of(m_Tasks.begin(), m_Tasks.end(),
+                    [](const auto& queue) { return !queue.empty(); });
+                });
+            const bool queuesEmpty = std::all_of(m_Tasks.begin(), m_Tasks.end(),
+                [](const auto& queue) { return queue.empty(); });
+            if (m_Stop && queuesEmpty) return;
+            for (auto& queue : m_Tasks)
+            {
+                if (!queue.empty())
+                {
+                    job = std::move(queue.front());
+                    queue.pop_front();
+                    break;
+                }
+            }
         }
 
         try
@@ -98,5 +131,7 @@ void ThreadPool::WorkerLoop()
 size_t ThreadPool::GetQueueSize() const
 {
     std::scoped_lock lock(m_QueueMutex);
-    return m_Tasks.size();
+    std::size_t size = 0;
+    for (const auto& queue : m_Tasks) size += queue.size();
+    return size;
 }

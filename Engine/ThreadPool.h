@@ -1,7 +1,8 @@
 #pragma once
 #include <vector>
 #include <thread>
-#include <queue>
+#include <array>
+#include <deque>
 #include <mutex>
 #include <condition_variable>
 #include <functional>
@@ -21,7 +22,8 @@ public:
     /// <summary>
     /// Submit a task for execution.
     /// </summary>
-    void Submit(std::function<void()> task);
+    bool Submit(std::function<void()> task, std::size_t priority = 1);
+    bool TryExecuteOne();
 
     /// <summary>
     /// Returns number of worker threads.
@@ -35,9 +37,10 @@ public:
 
 private:
     void WorkerLoop();
+    bool TryTakeTask(std::function<void()>& task);
 
     std::vector<std::thread> m_Workers;
-    std::queue<std::function<void()>> m_Tasks;
+    std::array<std::deque<std::function<void()>>, 3> m_Tasks;
 
     mutable std::mutex m_QueueMutex;
     std::condition_variable m_Condition;

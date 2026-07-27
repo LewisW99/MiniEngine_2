@@ -106,3 +106,24 @@ If a basic package is unexpectedly large, check:
 4. `Logs/package_summary.md` shows the total package size and dynamic-library size.
 
 Typical large offenders are debug dependency DLLs. For example, debug Assimp can be several times larger than the release Assimp DLL. The packager now skips debug DLLs for Development/Release packages and reports how many were skipped.
+
+## Cooked Runtime Package
+
+Package builds now invoke `MiniAssetWorker.exe` through a structured request/response process boundary. A successful package requires `Cooked/cooked_assets.json` and includes the dependency-light `MiniEnginePlayer.exe`. The player reads only the package-relative cooked manifest and versioned cooked envelopes; it does not link MiniEngine editor, Assimp, or authoring importer code.
+
+The package layout additionally contains:
+
+```text
+PackagedBuild/
+  MiniEnginePlayer.exe
+  Cooked/
+    cooked_assets.json
+    Data/
+      <asset-guid>.cooked
+```
+
+`Config/runtime.cfg` records `cooked_dir = Cooked`. Authoring `Game.exe` compatibility remains available while systems are migrated incrementally to native cooked payload readers.
+
+## Lua 2.0 Packaging
+
+The isolated asset worker compiles `.lua` sources into versioned `LuaBytecode` cooked envelopes using the bundled Lua compiler. Symbols are retained by default for script line diagnostics. `stripDebugSymbols: true` in asset metadata is an explicit opt-in. Bytecode is regenerated when source/settings/importer inputs change and is not portable across unrelated Lua VM versions. Player-facing APIs contain no editor host functions.

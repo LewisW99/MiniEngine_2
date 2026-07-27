@@ -1,0 +1,1 @@
+{"format":"MiniEngineQualityPreset","version":1,"id":"low","targetFps":60,"resolution":[0.6,0.8],"lights":4,"shadowCascades":1,"shadowResolution":768,"particles":1536,"audioVoices":20,"textureMiB":256,"meshMiB":128,"backgroundJobMicroseconds":1000,"bloom":false}

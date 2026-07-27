@@ -1,0 +1,48 @@
+{
+  "format": "MiniEngineRenderProfile",
+  "version": 1,
+  "internalResolutionScale": 1.0,
+  "postProcessChain": [
+    "RetroQuantize",
+    "NearestUpscale"
+  ],
+  "fog": false,
+  "texturePolicy": {
+    "mipmaps": false,
+    "linearFiltering": false,
+    "resolutionLimit": 256
+  },
+  "retro": {
+    "width": 640,
+    "height": 360,
+    "upscale": 1,
+    "vertexSnapping": false,
+    "vertexSnapStrength": 1,
+    "affineWarpExperimental": false,
+    "colorQuantization": false,
+    "colorLevels": 256,
+    "orderedDithering": false,
+    "ditherMatrix": 2,
+    "distanceFog": false,
+    "flatShading": true
+  },
+  "id": "low-poly-unlit",
+  "name": "Low-Poly Unlit",
+  "pipeline": "RetroForward",
+  "quality": "Low",
+  "shading": "Unlit",
+  "lightLimit": 1,
+  "shadowPolicy": {
+    "cascades": 0,
+    "resolution": 0,
+    "style": "BlobOrNone"
+  },
+  "postProcessing": false,
+  "hdr": false,
+  "cost": "Very Low",
+  "colorPolicy": {
+    "output": "sRGB",
+    "hdr": false
+  },
+  "debugOverrides": true
+}

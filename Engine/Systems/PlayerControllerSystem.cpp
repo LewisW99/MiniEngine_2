@@ -18,9 +18,11 @@ void PlayerControllerSystem::Update(
     float dt
 )
 {
+    (void)dt;
     for (EntityID id = 0; id < entities.GetMaxEntities(); ++id)
     {
         Entity e = entities.GetEntity(id);
+
 
         if (!entities.IsAlive(e))
             continue;

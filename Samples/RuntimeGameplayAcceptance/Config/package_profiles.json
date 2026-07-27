@@ -1,0 +1,6 @@
+{
+  "profiles":[
+    {"name":"Modern","renderProfile":"modern-balanced","quality":"Balanced"},
+    {"name":"Retro","renderProfile":"psx-clean","quality":"Low"}
+  ]
+}
