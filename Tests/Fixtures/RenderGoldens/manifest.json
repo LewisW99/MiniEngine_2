@@ -1,0 +1,51 @@
+{
+  "format": "MiniEngineRenderRegressionManifest",
+  "version": 1,
+  "cases": [
+    {
+      "name": "ui-scaling-100",
+      "profile": "modern-balanced",
+      "golden": "ui-scaling-100.ppm",
+      "candidate": "ui-scaling-100.ppm",
+      "channelTolerance": 2,
+      "maximumMismatchFraction": 0.001,
+      "capabilityFallback": "baseline-ui"
+    },
+    {
+      "name": "modern-lighting",
+      "profile": "modern-high",
+      "golden": "modern-lighting.ppm",
+      "candidate": "modern-lighting.ppm",
+      "channelTolerance": 3,
+      "maximumMismatchFraction": 0.002,
+      "capabilityFallback": "baseline-forward"
+    },
+    {
+      "name": "post-processing",
+      "profile": "modern-balanced",
+      "golden": "post-processing.ppm",
+      "candidate": "post-processing.ppm",
+      "channelTolerance": 3,
+      "maximumMismatchFraction": 0.002,
+      "capabilityFallback": "tone-map-only"
+    },
+    {
+      "name": "retro-authentic",
+      "profile": "psx-authentic",
+      "golden": "retro-authentic.ppm",
+      "candidate": "retro-authentic.ppm",
+      "channelTolerance": 0,
+      "maximumMismatchFraction": 0.0,
+      "capabilityFallback": "integer-nearest"
+    },
+    {
+      "name": "retro-clean",
+      "profile": "psx-clean",
+      "golden": "retro-clean.ppm",
+      "candidate": "retro-clean.ppm",
+      "channelTolerance": 0,
+      "maximumMismatchFraction": 0.0,
+      "capabilityFallback": "integer-nearest"
+    }
+  ]
+}

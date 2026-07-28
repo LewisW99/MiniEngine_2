@@ -224,6 +224,7 @@
     <ClInclude Include="Scripting\ScriptTemplates.h" />
     <ClInclude Include="Scripting\VisualScriptRuntime.h" />
     <ClInclude Include="Scripting\VisualGraphLanguage.h" />
+    <ClInclude Include="Scripting\VisualGraphSemantics.h" />
     <ClInclude Include="Shader.h" />
     <ClInclude Include="Streaming\StreamingManager.h" />
     <ClInclude Include="Systems\CameraControllerSystem.h" />
@@ -236,6 +237,11 @@
     <ClInclude Include="Assets\CookedAssetFormat.h" />
     <ClInclude Include="Assets\CookedAssetManifest.h" />
     <ClInclude Include="Core\EngineResult.h" />
+    <ClInclude Include="Core\Sha256.h" />
+    <ClInclude Include="Core\PathEncoding.h" />
+    <ClInclude Include="Diagnostics\CrashReportPrivacy.h" />
+    <ClInclude Include="Packaging\PackageManifest.h" />
+    <ClInclude Include="Packaging\SecurePath.h" />
     <ClInclude Include="ECS\BuiltinComponentMetadata.h" />
     <ClInclude Include="ECS\ComponentMetadata.h" />
     <ClInclude Include="Serialization\AtomicJsonFile.h" />
@@ -276,6 +282,7 @@
     <ClCompile Include="Runtime\SceneTransitionManager.cpp" />    <ClCompile Include="SceneNode.cpp" />    <ClCompile Include="Scripting\ScriptSystem.cpp" />
     <ClCompile Include="Scripting\VisualScriptRuntime.cpp" />
     <ClCompile Include="Scripting\VisualGraphLanguage.cpp" />
+    <ClCompile Include="Scripting\VisualGraphSemantics.cpp" />
     <ClCompile Include="Scripting\ScriptApiRegistry.cpp" />
     <ClCompile Include="Shader.cpp" />
     <ClCompile Include="Systems\AudioSystem.cpp" />

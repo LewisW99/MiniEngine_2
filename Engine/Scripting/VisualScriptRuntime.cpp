@@ -2,6 +2,7 @@
 #include "VisualScriptRuntime.h"
 #include "../Assets/CookedAssetFormat.h"
 #include "../ProjectContext.h"
+#include "../Core/PathEncoding.h"
 #include <fstream>
 #include <set>
 #include <unordered_map>
@@ -16,7 +17,7 @@ namespace
     VisualGraphDebugState g_Debug;
     std::vector<VisualGraphDiagnostic> g_EmptyDiagnostics;
 
-    std::filesystem::path Resolve(const std::string& path) { return ProjectContext::ResolveAssetPath(std::filesystem::path(path)); }
+    std::filesystem::path Resolve(const std::string& path) { return ProjectContext::ResolveAssetPath(MiniEngine::PathEncoding::FromUtf8(path)); }
     std::string InstanceKey(const std::string& path, const Entity entity) { return path + "#" + std::to_string(entity.id) + ":" + std::to_string(entity.generation); }
     bool LoadBytes(const std::filesystem::path& path, std::vector<char>& bytes)
     { std::ifstream file(path,std::ios::binary);if(!file)return false;bytes.assign(std::istreambuf_iterator<char>(file),{});return true; }
@@ -32,8 +33,8 @@ namespace
         }
         else
         {
-            std::ifstream file(full);if(!file){error="Visual graph not found: "+full.generic_string();return false;}
-            const json root=json::parse(file,nullptr,false);if(root.is_discarded()){error="Visual graph JSON is invalid: "+full.generic_string();return false;}
+            std::ifstream file(full);if(!file){error="Visual graph not found: "+MiniEngine::PathEncoding::ToUtf8(full);return false;}
+            const json root=json::parse(file,nullptr,false);if(root.is_discarded()){error="Visual graph JSON is invalid: "+MiniEngine::PathEncoding::ToUtf8(full);return false;}
             compiled=VisualGraphCompiler::Compile(root,runtimePackage);
             const auto bad=std::find_if(compiled.diagnostics.begin(),compiled.diagnostics.end(),[](const auto& d){return d.severity==VisualDiagnosticSeverity::Error;});
             if(bad!=compiled.diagnostics.end()){error=bad->code+": "+bad->message+(bad->nodeGuid.empty()?"":" [node "+bad->nodeGuid+"]");g_Cache[path]={compiled,write};out=&g_Cache[path].graph;return false;}

@@ -1,0 +1,8 @@
+{
+  "format": "MiniEngineRcDefectLedger",
+  "version": 1,
+  "updatedAtUtc": "external-release-owner-required",
+  "defects": [],
+  "publishedP2Disposition": [],
+  "note": "An empty ledger is not evidence that no defects exist. It becomes release evidence only after triage of current automated, manual, soak, clean-machine, and external-beta results."
+}

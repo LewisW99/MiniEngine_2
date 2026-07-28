@@ -1,0 +1,33 @@
+{
+  "format": "MiniEngineEditorOwnershipBudgets",
+  "version": 1,
+  "defaultMaximumLines": 2000,
+  "files": {
+    "Demo/Editor.cpp": {
+      "maximumLines": 9000,
+      "exception": "Legacy panel implementation owner capped during decomposition; lifecycle, commands, search, shell, panel dispatch, and visual graph state are split into owned translation units. Do not add new panels here."
+    },
+    "Demo/VisualGraphEditor.cpp": {
+      "maximumLines": 500,
+      "exception": "Phase 21 canvas remains compact and below budget; model, indexing, compiler and runtime ownership are separate translation units."
+    },
+    "Demo/Editor/EditorCommands.cpp": { "maximumLines": 500 },
+    "Demo/Editor/EditorShell.cpp": { "maximumLines": 500 },
+    "Demo/Editor/EditorPanelCoordinator.cpp": { "maximumLines": 250 },
+    "Demo/Editor/EditorSearchIntegration.cpp": { "maximumLines": 300 },
+    "Engine/Editor/Design/VisualGraphEditorModel.h": { "maximumLines": 200 },
+    "Engine/Editor/Design/VisualGraphEditorModel.cpp": { "maximumLines": 1200 },
+    "Engine/Editor/Search/EditorSearch.cpp": { "maximumLines": 500 },
+    "Engine/Editor/Search/EditorSearchBuildQueue.cpp": { "maximumLines": 150 },
+    "Engine/Editor/Workspace/EditorPanelRegistry.cpp": { "maximumLines": 150 },
+    "Tests/Phase18To20Tests.cpp": { "maximumLines": 450 },
+    "Engine/SceneSerializer.h": {
+      "maximumLines": 1500,
+      "exception": "Measured legacy static serializer surface remains header-defined to avoid Phase 19 ABI churn; visual graph editor implementation was extracted first. Track full serializer decomposition with schema fixture baselines."
+    },
+    "Engine/PrefabSerializer.h": {
+      "maximumLines": 1000,
+      "exception": "Measured legacy static serializer surface remains header-defined until scene/prefab fixture ABI baselines permit a coordinated extraction."
+    }
+  }
+}

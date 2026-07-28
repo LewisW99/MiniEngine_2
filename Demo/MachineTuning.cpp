@@ -161,7 +161,7 @@ namespace
             return {};
         }
 
-        const auto config = loadConfig(configPath.string());
+        const auto config = loadConfig(configPath);
         if (const auto it = config.find(key); it != config.end())
         {
             return it->second;
@@ -455,7 +455,7 @@ MachineTuningConfigHealth InspectEngineConfig(const std::filesystem::path& confi
     }
 
     health.exists = true;
-    const auto config = loadConfig(configPath.string());
+    const auto config = loadConfig(configPath);
     if (config.empty())
     {
         health.message = "Machine profile config exists but could not be read.";

@@ -71,6 +71,9 @@
 #include "Phase7And8Tests.h"
 #include "Phase11And12Tests.h"
 #include "Phase13And14Tests.h"
+#include "Phase15To17Tests.h"
+#include "Phase18To20Tests.h"
+#include "Phase22Tests.h"
 #include "TestHarness.h"
 
 struct TestComponent
@@ -2959,7 +2962,7 @@ bool RunMachineTuningRegressionTests()
     passed = Expect(std::filesystem::exists(options.configPath), "Machine tuning writes engine.cfg") && passed;
     passed = Expect(std::filesystem::exists(options.reportPath), "Machine tuning writes JSON report") && passed;
 
-    const auto config = loadConfig(options.configPath.string());
+    const auto config = loadConfig(options.configPath);
     passed = Expect(config.count("allocator") != 0 && config.at("allocator") == "Stack",
         "Machine tuning config records selected allocator") && passed;
     passed = Expect(config.count("format") != 0 && config.at("format") == MiniEngineProfile::EngineConfigFormat,
@@ -3197,6 +3200,14 @@ std::vector<TestSuite> BuildRegressionSuites()
         { "Post Processing and LUTs", RunPhase12PostProcessTests },
         { "Runtime Gameplay Hardening", RunPhase13GameplayTests },
         { "Hardware Scalability", RunPhase14ScalabilityTests },
+        { "Packaging and Project Trust", RunPhase15PackagingSecurityTests },
+        { "Production Evidence", RunPhase16ProductionEvidenceTests },
+        { "RC Stabilisation", RunPhase17StabilisationTests },
+        { "External Certification Foundation", RunPhase18CertificationFoundationTests },
+        { "Editor Ownership", RunPhase19EditorOwnershipTests },
+        { "Universal Search", RunPhase20UniversalSearchTests },
+        { "Visual Graph Interaction", RunPhase21VisualGraphInteractionTests },
+        { "Visual Graph Semantics", RunPhase22VisualGraphSemanticsTests },
         { "Editor", RunEditorDesignSystemTests },
         { "Engine Smoke", RunEngineLifecycleSmokeTest },
         { "Templates", RunTemplateRegressionTests },

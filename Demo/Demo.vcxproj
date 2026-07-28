@@ -190,6 +190,10 @@
   </ItemDefinitionGroup>
   <ItemGroup>
     <ClCompile Include="Editor.cpp" />
+    <ClCompile Include="Editor\EditorCommands.cpp" />
+    <ClCompile Include="Editor\EditorShell.cpp" />
+    <ClCompile Include="Editor\EditorPanelCoordinator.cpp" />
+    <ClCompile Include="Editor\EditorSearchIntegration.cpp" />
     <ClCompile Include="VisualGraphEditor.cpp" />
     <ClCompile Include="RenderProfileEditor.cpp" />
     <ClCompile Include="Editor\Managers\ProjectManager.cpp" />
@@ -210,11 +214,13 @@
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="Editor.h" />
+    <ClInclude Include="Editor\EditorPanelContext.h" />
     <ClInclude Include="Editor\Managers\ProjectManager.h" />
     <ClInclude Include="Editor\Projects\RecentProjects.h" />
     <ClInclude Include="ImGuiCompat.h" />
     <ClInclude Include="MachineTuning.h" />
     <ClInclude Include="PrototypeBuilder.h" />
+    <ClInclude Include="PackagingInputPlanner.h" />
     <ClInclude Include="Scripting\ScriptAPI.h" />
     <ClInclude Include="StartupScreen.h" />
   </ItemGroup>

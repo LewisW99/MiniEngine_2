@@ -1,0 +1,29 @@
+{
+  "format": "MiniEngineRcPolicy",
+  "version": 1,
+  "featureFreeze": true,
+  "requiredConsecutiveCandidates": 2,
+  "allowedChangeCategories": [
+    "defect",
+    "diagnostics",
+    "documentation",
+    "migration",
+    "performance-regression",
+    "release-engineering"
+  ],
+  "maximumOpenDefects": {
+    "P0": 0,
+    "P1": 0,
+    "P2": 0,
+    "P3": 2147483647
+  },
+  "requiredMachineClasses": [
+    "low-end",
+    "mainstream",
+    "high-end"
+  ],
+  "requiredExternalRoles": [
+    "non-developer",
+    "programmer"
+  ]
+}

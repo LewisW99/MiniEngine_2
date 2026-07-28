@@ -54,8 +54,9 @@ if (-not (Test-Path -LiteralPath $ProjectPath -PathType Leaf)) {
         if ($null -eq $project.PSObject.Properties["buildProfile"] -or
             $null -eq $project.buildProfile.PSObject.Properties["renderProfile"]) {
             Add-Error "Project buildProfile.renderProfile is missing; Retro PSX must be profile-owned."
-        } elseif ([string]$project.buildProfile.renderProfile -ne "RetroPSX") {
-            $warnings.Add("Sample project renderProfile is '$($project.buildProfile.renderProfile)', expected RetroPSX for the vertical slice.")
+        } elseif ([string]$project.buildProfile.renderProfile -ne "RetroPSX" -and
+            -not ([string]$project.buildProfile.renderProfile).StartsWith("psx-", [System.StringComparison]::OrdinalIgnoreCase)) {
+            $warnings.Add("Sample project renderProfile is '$($project.buildProfile.renderProfile)', expected a Retro PSX profile for the vertical slice.")
         }
     } catch {
         Add-Error "Failed to read project JSON: $($_.Exception.Message)"

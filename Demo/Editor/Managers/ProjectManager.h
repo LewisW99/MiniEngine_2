@@ -34,6 +34,8 @@ struct BuildProfileSettings
     bool copyAssets = true;
     bool copyScripts = true;
     bool includeDebugConsole = true;
+    bool cookReferencedOnly = true;
+    std::vector<std::string> explicitLooseAssets;
 };
 
 struct ProjectCreateOptions

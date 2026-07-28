@@ -16,6 +16,10 @@
 #endif
 #include "BuildPipeline.h"
 #include "Editor/Managers/ProjectManager.h"
+#include "PackagingInputPlanner.h"
+#include "../Engine/Packaging/PackageManifest.h"
+#include "../Engine/Version.h"
+#include "../Engine/Core/PathEncoding.h"
 
 namespace
 {
@@ -58,7 +62,7 @@ namespace
 
     const char* BuildProfileKind(const BuildProfile profile)
     {
-        return profile == BuildProfile::Release ? "Release" : "Development";
+        return profile == BuildProfile::Release ? "Shipping" : "Development";
     }
 
     bool AllowsDebugDependencies(const BuildProfile profile)
@@ -261,10 +265,10 @@ namespace
     {
         std::vector<std::string> leakedFiles;
         std::vector<std::string> needles = {
-            projectRoot.string(),
-            projectRoot.generic_string(),
-            executableDir.string(),
-            executableDir.generic_string(),
+            MiniEngine::PathEncoding::ToUtf8(projectRoot),
+            MiniEngine::PathEncoding::ToUtf8(projectRoot),
+            MiniEngine::PathEncoding::ToUtf8(executableDir),
+            MiniEngine::PathEncoding::ToUtf8(executableDir),
             "C:\\Users\\",
             "C:\\Libraries\\"
         };
@@ -452,18 +456,18 @@ namespace
         return value.filename().generic_string();
     }
     bool RunAssetWorker(const std::filesystem::path& workerPath,
-        const std::filesystem::path& sourceRoot,
+        const Project& project,
         const std::filesystem::path& cookedRoot,
         std::string& error)
     {
 #ifndef _WIN32
-        (void)workerPath; (void)sourceRoot; (void)cookedRoot;
+        (void)workerPath; (void)project; (void)cookedRoot;
         error = "MiniAssetWorker process isolation is currently available on Windows only.";
         return false;
 #else
         if (!std::filesystem::exists(workerPath))
         {
-            error = "MiniAssetWorker executable not found: " + workerPath.string();
+            error = "MiniAssetWorker executable not found: " + MiniEngine::PathEncoding::ToUtf8(workerPath);
             return false;
         }
 
@@ -480,23 +484,15 @@ namespace
             return false;
         }
 
-        for (const char* folder : { "Assets", "Scenes" })
+        if (!PackagingInputPlanner::Stage(project, stagedSourceRoot, error))
         {
-            const std::filesystem::path source = sourceRoot / folder;
-            if (!std::filesystem::exists(source, ec)) { ec.clear(); continue; }
-            std::filesystem::copy(source, stagedSourceRoot / folder,
-                std::filesystem::copy_options::recursive | std::filesystem::copy_options::overwrite_existing, ec);
-            if (ec)
-            {
-                error = "Failed to stage " + std::string(folder) + " for cooking: " + ec.message();
-                return false;
-            }
+            return false;
         }
 
         nlohmann::json request = {
             { "format", "MiniAssetWorkerRequest" }, { "version", 1 },
-            { "sourceRoot", stagedSourceRoot.generic_string() }, { "outputRoot", cookedRoot.generic_string() },
-            { "responsePath", responsePath.generic_string() }, { "progressPath", progressPath.generic_string() },
+            { "sourceRoot", MiniEngine::PathEncoding::ToUtf8(stagedSourceRoot) }, { "outputRoot", MiniEngine::PathEncoding::ToUtf8(cookedRoot) },
+            { "responsePath", MiniEngine::PathEncoding::ToUtf8(responsePath) }, { "progressPath", MiniEngine::PathEncoding::ToUtf8(progressPath) },
             { "timeoutMs", 120000 }
         };
         {
@@ -556,11 +552,18 @@ namespace
 
 namespace
 {
-    bool BuildProjectSnapshot(const Project& project, std::string* errorOut, PrototypeBuilder::BuildResult* resultOut)
+    bool BuildProjectSnapshot(Project project, std::string* errorOut, PrototypeBuilder::BuildResult* resultOut)
     {
     const std::filesystem::path outputRoot = project.buildOutputPath.is_absolute()
         ? project.buildOutputPath
         : project.rootPath / project.buildOutputPath;
+    if (project.buildProfile.profile == BuildProfile::Release)
+    {
+        project.buildProfile.copyAssets = false;
+        project.buildProfile.copyScripts = false;
+        project.buildProfile.includeDebugConsole = false;
+        project.buildProfile.cookReferencedOnly = true;
+    }
     if (resultOut != nullptr)
     {
         *resultOut = {};
@@ -588,7 +591,7 @@ namespace
     std::filesystem::create_directories(outputRoot, ec);
     if (ec)
     {
-        SetError(errorOut, "Failed to create package folder: " + outputRoot.string());
+        SetError(errorOut, "Failed to create package folder: " + MiniEngine::PathEncoding::ToUtf8(outputRoot));
         return false;
     }
 
@@ -597,7 +600,7 @@ namespace
         std::filesystem::create_directories(outputRoot / folder, ec);
         if (ec)
         {
-            SetError(errorOut, "Failed to create package folder: " + (outputRoot / folder).string());
+            SetError(errorOut, "Failed to create package folder: " + MiniEngine::PathEncoding::ToUtf8(outputRoot / folder));
             return false;
         }
         ec.clear();
@@ -741,8 +744,22 @@ namespace
         addReport("[Packaging] Asset copy disabled by build profile.");
     }
 
+    if (project.buildProfile.profile == BuildProfile::Release)
+    {
+        for (const std::string& loose : project.buildProfile.explicitLooseAssets)
+        {
+            const Result<std::filesystem::path> source = SecurePath::ResolveContained(project.rootPath, loose, true);
+            if (!source || !std::filesystem::is_regular_file(source.Value()))
+            {
+                SetError(errorOut, "[Packaging] Shipping loose asset is missing, unsafe, or not a file: " + loose);
+                return false;
+            }
+            copyIfExists(source.Value(), outputRoot / std::filesystem::path(loose), true);
+        }
+    }
+
     std::string assetWorkerError;
-    if (!RunAssetWorker(executableDir / "MiniAssetWorker.exe", project.rootPath, outputRoot / "Cooked", assetWorkerError))
+    if (!RunAssetWorker(executableDir / "MiniAssetWorker.exe", project, outputRoot / "Cooked", assetWorkerError))
     {
         SetError(errorOut, "[Packaging] Cook failed: " + assetWorkerError);
         return false;
@@ -775,7 +792,7 @@ namespace
     std::filesystem::create_directories(packagedScenesRoot, ec);
     if (ec)
     {
-        SetError(errorOut, "Failed to create packaged Scenes folder: " + packagedScenesRoot.string());
+        SetError(errorOut, "Failed to create packaged Scenes folder: " + MiniEngine::PathEncoding::ToUtf8(packagedScenesRoot));
         return false;
     }
 
@@ -829,6 +846,18 @@ namespace
         runtimeConfig << "fullscreen = " << (project.buildProfile.fullscreen ? "true" : "false") << "\n";
         runtimeConfig << "render_profile = " << project.buildProfile.renderProfile << "\n";
         runtimeConfig << "include_debug_console = " << (project.buildProfile.includeDebugConsole ? "true" : "false") << "\n";
+        runtimeConfig.flush();
+        if (!runtimeConfig.good())
+        {
+            SetError(errorOut, "[Packaging] Failed to write runtime configuration.");
+            return false;
+        }
+        runtimeConfig.close();
+    }
+    else
+    {
+        SetError(errorOut, "[Packaging] Failed to create runtime configuration.");
+        return false;
     }
 
     auto hasAnyDll = [&](const std::vector<std::string>& names)
@@ -905,11 +934,28 @@ namespace
     };
     writePackageReport();
 
+    const Result<PackageManifest> packageManifest = PackageManifest::Build(
+        outputRoot, MiniEngineVersion::Version, BuildProfileName(project.buildProfile.profile),
+        BuildProfileKind(project.buildProfile.profile), allowDebugDependencies ? "debug-permissive" : "release-only");
+    if (!packageManifest)
+    {
+        SetError(errorOut, "[Packaging] Failed to build package manifest: " + packageManifest.Error().message);
+        return false;
+    }
+    const Result<void> savedPackageManifest = packageManifest.Value().SaveAtomic(outputRoot / "Config" / "package_manifest.json");
+    if (!savedPackageManifest)
+    {
+        SetError(errorOut, "[Packaging] Failed to publish package manifest: " + savedPackageManifest.Error().message);
+        return false;
+    }
+    addReport("[Packaging] Published SHA-256 package manifest with build ID " + packageManifest.Value().buildId);
+
     std::vector<std::string> requiredPackageFiles = {
         "Game.exe",
         "MiniEnginePlayer.exe",
         "Config/runtime.cfg",
         "Config/runtime_manifest.json",
+        "Config/package_manifest.json",
         "Config/game.cfg",
         "Cooked/cooked_assets.json",
         "Logs/package_report.txt"
@@ -993,8 +1039,6 @@ namespace
         copiedDllCount,
         skippedDebugDllCount,
         packageReport);
-    BuildPipeline::WriteRuntimeManifest(project, outputRoot);
-
     for (const std::string& missingFile : missingPackageFiles)
     {
         addReport("[Packaging] Missing required package file: " + missingFile);
@@ -1052,6 +1096,7 @@ namespace
         resultOut->dynamicLibraryBytes = dynamicLibraryBytes;
         resultOut->copiedDllCount = copiedDllCount;
         resultOut->skippedDebugDllCount = skippedDebugDllCount;
+        resultOut->buildId = packageManifest.Value().buildId;
     }
 
     return succeeded;
@@ -1062,7 +1107,7 @@ bool PrototypeBuilder::Build(const std::filesystem::path& projectFile, std::stri
 {
     if (!ProjectManager::Load(projectFile))
     {
-        SetError(errorOut, "Failed to load project: " + projectFile.string());
+        SetError(errorOut, "Failed to load project: " + MiniEngine::PathEncoding::ToUtf8(projectFile));
         return false;
     }
 
@@ -1080,7 +1125,7 @@ PrototypeBuilder::BuildResult PrototypeBuilder::BuildWithResult(const std::files
     std::string report;
     if (!ProjectManager::Load(projectFile))
     {
-        report = "Failed to load project: " + projectFile.string();
+        report = "Failed to load project: " + MiniEngine::PathEncoding::ToUtf8(projectFile);
         result.report = report;
         return result;
     }

@@ -1,5 +1,6 @@
 
 #include "Editor.h"
+#include "Editor/EditorPanelContext.h"
 #include <cfloat>
 #include <cctype>
 #include <chrono>
@@ -9,6 +10,7 @@
 #include <cstdlib>
 #include <string>
 #include <algorithm>
+#include <iterator>
 #include <unordered_set>
 #include <filesystem>
 #include <fstream>
@@ -1389,6 +1391,8 @@ Editor::Editor(EntityManager* entities,
     , scriptSystem(scriptSystem)
     , inputSystem(inputSystem)
 {
+    InitializeEditorCommands();
+    InitializeEditorPanels();
 }
 
 Editor::~Editor()
@@ -1450,6 +1454,7 @@ void Editor::RefreshAssetDatabase()
     assetDB.ClearPreviews();
     assetDB.SetRootPath(ProjectManager::GetActive().rootPath);
     assetDB.Scan(ProjectManager::GetActive().rootPath.string());
+    RefreshUniversalSearchIndex();
     selectedAsset = nullptr;
     assetsScanned = true;
 }
@@ -1756,6 +1761,7 @@ void Editor::CommitSceneEdit(const std::string& label)
     sceneDirty = sceneHistory.size() > 1;
     statusText = label;
     statusTimer = 1.4f;
+    RefreshUniversalSearchIndex();
 }
 
 void Editor::UndoSceneEdit()
@@ -2089,6 +2095,25 @@ Entity Editor::FindOrCreateEnvironmentEntity(const bool selectEntity)
 void Editor::RequestAddEntityModal()
 {
     addEntitySearch[0] = '\0';
+    std::vector<MiniEngine::EditorSearchItem> items;
+    items.reserve(std::size(kEntityTemplates));
+    for (const EntityTemplateInfo& info : kEntityTemplates)
+    {
+        MiniEngine::EditorSearchItem item;
+        item.id = "entity." + std::to_string(static_cast<int>(info.type));
+        item.label = info.label;
+        item.category = info.category;
+        item.keywords = { info.description, "entity", "component" };
+        item.contexts = { "add-entity", info.category };
+        const auto recent = std::find(recentEntityTemplates.begin(), recentEntityTemplates.end(), info.type);
+        if (recent != recentEntityTemplates.end())
+        {
+            item.recentWeight = 400 - static_cast<int>(std::distance(recentEntityTemplates.begin(), recent)) * 50;
+        }
+        items.push_back(std::move(item));
+    }
+    entitySearchIndex.ReplaceOwner("scene.entity-templates", std::move(items));
+    entitySearchSession.Open();
     showAddEntityModal = true;
 }
 
@@ -2799,6 +2824,7 @@ void Editor::Draw()
 
     PollPackageBuild();
     PollLightingBake();
+    (void)universalSearchBuildQueue.Tick(commandSearchIndex, 512);
     SanitizeSelection();
 
 
@@ -2835,7 +2861,7 @@ void Editor::Draw()
 
     if (io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_S))
     {
-        SaveActiveScene();
+        (void)commandRegistry.Execute("scene.save");
     }
 
     if (io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_O))
@@ -2856,7 +2882,7 @@ void Editor::Draw()
     const bool allowGlobalShortcut = !io.WantTextInput;
     if (allowGlobalShortcut && ImGui::IsKeyPressed(ImGuiKey_F5))
     {
-        TogglePlayMode();
+        (void)commandRegistry.Execute("play.toggle");
     }
 
     if (allowGlobalShortcut && ImGui::IsKeyPressed(ImGuiKey_F1))
@@ -2884,7 +2910,7 @@ void Editor::Draw()
 
     if (allowGlobalShortcut && io.KeyCtrl && io.KeyShift && ImGui::IsKeyPressed(ImGuiKey_A))
     {
-        RequestAddEntityModal();
+        (void)commandRegistry.Execute("scene.add-entity");
     }
     if (allowGlobalShortcut && io.KeyCtrl && io.KeyShift && ImGui::IsKeyPressed(ImGuiKey_P))
     {
@@ -2913,7 +2939,7 @@ void Editor::Draw()
             }
 
             if (ImGui::MenuItem("Save Scene", "Ctrl+S"))
-                SaveActiveScene();
+                (void)commandRegistry.Execute("scene.save");
 
             if (ImGui::MenuItem("Load Scene", "Ctrl+O"))
             {
@@ -2950,7 +2976,7 @@ void Editor::Draw()
 
             if (ImGui::MenuItem("Add Entity", "Ctrl+Shift+A"))
             {
-                RequestAddEntityModal();
+                (void)commandRegistry.Execute("scene.add-entity");
             }
 
             if (ImGui::MenuItem("Add Directional Light"))
@@ -3001,6 +3027,20 @@ void Editor::Draw()
                 ImGui::EndMenu();
             }
             if (ImGui::MenuItem("Reset Current Layout")) rebuildDockLayout = true;
+            if (ImGui::BeginMenu("Panels"))
+            {
+                for (const auto& panel : panelRegistry.Panels())
+                {
+                    bool open = panelRegistry.IsOpen(panel.id);
+                    if (ImGui::MenuItem(panel.title.c_str(), nullptr, &open))
+                    {
+                        panelRegistry.SetOpen(panel.id, open);
+                    }
+                }
+                ImGui::Separator();
+                if (ImGui::MenuItem("Reset Panel Visibility")) panelRegistry.ResetDefaults();
+                ImGui::EndMenu();
+            }
             ImGui::Separator();
             ImGui::MenuItem("Editor Preferences", nullptr, &showEditorPreferences);
             if (ImGui::MenuItem("Command Palette", "Ctrl+Shift+P")) showCommandPalette = true;
@@ -3136,7 +3176,7 @@ void Editor::Draw()
             }
             if (ImGui::MenuItem("Bake Lighting", nullptr, false, !lightingBake.running))
             {
-                StartLightingBake();
+                (void)commandRegistry.Execute("scene.bake-lighting");
             }
 
             ImGui::EndMenu();
@@ -3188,7 +3228,7 @@ void Editor::Draw()
 
         if(ImGui::Button(engineMode == EngineMode::Play ? "Stop (F5)" : "Play (F5)"))
         {
-            TogglePlayMode();
+            (void)commandRegistry.Execute("play.toggle");
 		}
 
         ImGui::EndMainMenuBar();
@@ -3262,56 +3302,7 @@ void Editor::Draw()
 		DrawScriptDocsPanel();
     }
 
-    DrawHierarchy();
-    DrawSceneView();
-    DrawDetails();
-    if (showBuildSettingsPanel)
-    {
-        DrawProjectSettingsPanel();
-    }
-    if (showEnvironmentPanel)
-    {
-        DrawEnvironmentPanel();
-    }
-    if (showPostProcessPanel)
-    {
-        DrawPostProcessPanel();
-    }
-    if (showRenderProfilesPanel)
-    {
-        DrawRenderProfilesPanel();
-    }
-    if (showMachineTuningPanel)
-    {
-        DrawMachineTuningPanel();
-    }
-    if (showProjectHealthPanel)
-    {
-        DrawProjectHealthPanel();
-    }
-    if (showScriptErrorsPanel)
-    {
-        DrawScriptErrorsPanel();
-    }
-    if (showInputBindingsPanel)
-    {
-        DrawInputBindingsPanel();
-    }
-    if (showOnboardingPanel)
-    {
-        DrawOnboardingPanel();
-    }
-	DrawAssetsPanel();
-    DrawImporterDiagnosticsPanel();
-    DrawScriptEditor();
-    DrawVisualScriptingWindow();
-    DrawGraphDiagnosticsWindow();
-    DrawCreateScriptPopup();
-	DrawConsoleWindow();
-    DrawInputDebug(*inputSystem);
-    DrawEditorPreferences();
-    DrawCommandPalette();
-    DrawStatusBar();
+    DrawOwnedPanels(BuildPanelContext());
 }
 
 void Editor::SanitizeSelection()
@@ -3349,9 +3340,23 @@ void Editor::DrawAddEntityModal()
     ImGui::SameLine();
     ImGui::TextDisabled("Search, pick a category, or reuse a recent template.");
     ImGui::Separator();
+    if (entitySearchSession.ConsumeFocusRequest())
+    {
+        ImGui::SetKeyboardFocusHere();
+    }
     ImGui::InputTextWithHint("##AddEntitySearch", "Search entities, lighting, audio, VFX, volumes...", addEntitySearch, IM_ARRAYSIZE(addEntitySearch));
 
-    const std::string query = EditorToLowerCopy(addEntitySearch);
+    entitySearchSession.SetQuery(addEntitySearch);
+    MiniEngine::EditorSearchQuery entityQuery;
+    entityQuery.text = entitySearchSession.Query();
+    entityQuery.contexts = { "add-entity" };
+    entityQuery.maximumResults = std::size(kEntityTemplates);
+    const auto entityResults = entitySearchIndex.Search(entityQuery);
+    std::unordered_set<std::string> matchingEntityIds;
+    for (const auto& result : entityResults)
+    {
+        matchingEntityIds.insert(result.item.id);
+    }
     bool created = false;
 
     if (!recentEntityTemplates.empty())
@@ -3378,9 +3383,8 @@ void Editor::DrawAddEntityModal()
     const char* currentCategory = "";
     for (const EntityTemplateInfo& info : kEntityTemplates)
     {
-        const std::string haystack = EditorToLowerCopy(
-            std::string(info.label) + " " + info.category + " " + info.description);
-        if (!query.empty() && haystack.find(query) == std::string::npos)
+        const std::string searchId = "entity." + std::to_string(static_cast<int>(info.type));
+        if (!matchingEntityIds.contains(searchId))
         {
             continue;
         }
@@ -3396,6 +3400,13 @@ void Editor::DrawAddEntityModal()
         DrawStatusPill(info.label, EditorTheme::Color(EditorColorRole::Info));
         ImGui::SameLine();
         ImGui::TextDisabled("%s", info.category);
+        const auto reason = std::find_if(entityResults.begin(), entityResults.end(), [&](const auto& result)
+            { return result.item.id == searchId; });
+        if (reason != entityResults.end() && !reason->reasons.empty())
+        {
+            ImGui::SameLine();
+            ImGui::TextDisabled("(%s)", MiniEngine::EditorSearchReasonText(reason->reasons.front()));
+        }
         ImGui::TextWrapped("%s", info.description);
         if (ImGui::Button("Create", ImVec2(78.0f, 28.0f)))
         {
@@ -3683,6 +3694,11 @@ void Editor::DrawSceneView()
         if (stats.gpuTimingAvailable){SameLineIfRoom(90.0f);ImGui::TextDisabled("GPU %.2fms", stats.gpuFrameTimeMs);}
         const auto& extractedFrame = renderer->GetFrameSnapshot();
         ImGui::TextDisabled("Extracted %u  Visible %u  State changes %u  Upload %.1f KiB  Cost %s",extractedFrame.extractedObjects,extractedFrame.visibleObjects,stats.stateChanges,static_cast<double>(stats.uploadBytes)/1024.0,renderer->GetActiveRenderProfile().cost.c_str());
+#if defined(_DEBUG)
+        ImGui::TextDisabled("GL live FBO/RBO/Tex/VAO/VBO/Q %d/%d/%d/%d/%d/%d",
+            stats.liveFramebuffers, stats.liveRenderbuffers, stats.liveTextures,
+            stats.liveVertexArrays, stats.liveBuffers, stats.liveQueries);
+#endif
         if (ImGui::TreeNode("Renderer Foundation"))
         {
             const std::string capabilityReport=renderer->GetCapabilities().Report();ImGui::TextWrapped("%s",capabilityReport.c_str());for(const auto& fallback:renderer->GetCapabilities().fallbacks)ImGui::BulletText("Fallback: %s",fallback.c_str());
@@ -6557,12 +6573,6 @@ void Editor::RefreshProjectEditorPreferences()
     }
 }
 
-void Editor::ApplyLayoutPreset(const EditorLayoutPreset preset)
-{
-    activeLayoutPreset = preset;
-    rebuildDockLayout = true;
-}
-
 void Editor::DrawEditorPreferences()
 {
     if (!showEditorPreferences)
@@ -6617,6 +6627,7 @@ void Editor::DrawCommandPalette()
         ImGui::OpenPopup("Command Palette");
         showCommandPalette = false;
         commandSearch[0] = '\0';
+        commandSearchSession.Open();
     }
     ImGui::SetNextWindowSize(ImVec2(560.0f * themeSettings.dpiScale, 430.0f * themeSettings.dpiScale), ImGuiCond_Appearing);
     if (!ImGui::BeginPopupModal("Command Palette", nullptr, ImGuiWindowFlags_NoResize))
@@ -6624,105 +6635,64 @@ void Editor::DrawCommandPalette()
         return;
     }
 
-    ImGui::SetKeyboardFocusHere(ImGuiCond_Appearing);
+    if (commandSearchSession.ConsumeFocusRequest())
+    {
+        ImGui::SetKeyboardFocusHere();
+    }
     ImGui::InputTextWithHint("##CommandSearch", "Search commands...", commandSearch, IM_ARRAYSIZE(commandSearch));
-    const std::string query = EditorToLowerCopy(commandSearch);
-    auto command = [&](const char* name, const char* shortcut, const auto& action)
+    commandSearchSession.SetQuery(commandSearch);
+    MiniEngine::EditorSearchQuery searchQuery;
+    searchQuery.text = commandSearchSession.Query();
+    searchQuery.contexts = { "command-palette" };
+    searchQuery.maximumResults = 500;
+    const auto results = commandSearchIndex.Search(searchQuery);
+    if (ImGui::IsKeyPressed(ImGuiKey_DownArrow)) commandSearchSession.MoveSelection(1, results.size());
+    if (ImGui::IsKeyPressed(ImGuiKey_UpArrow)) commandSearchSession.MoveSelection(-1, results.size());
+    if (ImGui::IsKeyPressed(ImGuiKey_Tab)) commandSearchSession.RequestPreview();
+    const std::size_t selectedResult = commandSearchSession.SelectedIndex(results.size());
+    const bool acceptSelected = ImGui::IsKeyPressed(ImGuiKey_Enter) && !results.empty();
+    if (commandSearchSession.ConsumePreviewRequest() && !results.empty())
+    {
+        statusText = results[selectedResult].item.category + ": " + results[selectedResult].item.label;
+        statusTimer = 3.0f;
+    }
+
+    ImGuiListClipper clipper;
+    clipper.Begin(static_cast<int>(results.size()), ImGui::GetTextLineHeightWithSpacing());
+    while (clipper.Step())
+    {
+        for (int index = clipper.DisplayStart; index < clipper.DisplayEnd; ++index)
         {
-            if (!query.empty() && EditorToLowerCopy(name).find(query) == std::string::npos) return;
-            if (ImGui::Selectable(name))
+            const auto& result = results[static_cast<std::size_t>(index)];
+            const auto* command = commandRegistry.Find(result.item.id);
+            if (command != nullptr && command->enabled && !command->enabled())
             {
-                action();
+                continue;
+            }
+            const bool selected = static_cast<std::size_t>(index) == selectedResult;
+            if (ImGui::Selectable((result.item.label + "##" + result.item.id).c_str(), selected) ||
+                (acceptSelected && selected))
+            {
+                (void)ExecuteUniversalSearchResult(result.item.id);
+                commandSearchSession.Close();
                 ImGui::CloseCurrentPopup();
             }
-            if (shortcut != nullptr && ImGui::IsItemHovered()) ImGui::SetTooltip("%s", shortcut);
-        };
-
-    command("Scene: Save", "Ctrl+S", [this] { SaveActiveScene(); });
-    command("Scene: Add Entity", "Ctrl+Shift+A", [this] { RequestAddEntityModal(); });
-    command("Scene: Bake Lighting", nullptr, [this] { StartLightingBake(); });
-    command("Play: Toggle", "F5", [this] { TogglePlayMode(); });
-    command("Project: Build Settings", "Ctrl+B", [this] { showBuildSettingsPanel = true; });
-    command("Project: Health", nullptr, [this] { showProjectHealthPanel = true; });
-    command("Script: New Lua Script", nullptr, [this] { requestCreateScriptPopup = true; });
-    command("Editor: Preferences", nullptr, [this] { showEditorPreferences = true; });
-    command("Layout: Reset General", nullptr, [this] { ApplyLayoutPreset(EditorLayoutPreset::General); });
+            const bool hovered = ImGui::IsItemHovered();
+            ImGui::SameLine();
+            const char* reason = result.reasons.empty() ? result.item.category.c_str() :
+                MiniEngine::EditorSearchReasonText(result.reasons.front());
+            ImGui::TextDisabled("%s · %s", result.item.category.c_str(), reason);
+            if (hovered && command != nullptr && !command->shortcut.empty())
+            {
+                ImGui::SetTooltip("%s", command->shortcut.c_str());
+            }
+        }
+    }
 
     ImGui::Separator();
     ImGui::TextDisabled("Esc closes. Commands execute through the same validated editor paths as menus and shortcuts.");
-    if (ImGui::IsKeyPressed(ImGuiKey_Escape)) ImGui::CloseCurrentPopup();
+    if (ImGui::IsKeyPressed(ImGuiKey_Escape)) { commandSearchSession.Close(); ImGui::CloseCurrentPopup(); }
     ImGui::EndPopup();
-}
-
-void Editor::DrawStatusBar()
-{
-    const ImGuiViewport* viewport = ImGui::GetMainViewport();
-    const float height = 24.0f * themeSettings.dpiScale;
-    ImGui::SetNextWindowPos({ viewport->WorkPos.x, viewport->WorkPos.y + viewport->WorkSize.y - height });
-    ImGui::SetNextWindowSize({ viewport->WorkSize.x, height });
-    ImGui::SetNextWindowViewport(viewport->ID);
-    const ImGuiWindowFlags flags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoDocking |
-        ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoNav;
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(EditorTheme::Spacing().mediumGap, EditorTheme::Spacing().smallGap));
-    if (ImGui::Begin("##MiniEngineStatusBar", nullptr, flags))
-    {
-        const auto& project = ProjectManager::GetActive();
-        ImGui::Text("%s  |  %s", project.name.c_str(), activeScenePath.empty() ? "No scene" : activeScenePath.filename().string().c_str());
-        ImGui::SameLine();
-        ImGui::TextColored(sceneDirty ? EditorTheme::Color(EditorColorRole::Warning) : EditorTheme::Color(EditorColorRole::Success),
-            "| %s", sceneDirty ? "Unsaved" : "Saved");
-        ImGui::SameLine();
-        ImGui::Text("| %s | %s | %.1f FPS (%.2f ms)",
-            engineMode == EngineMode::Play ? "Play" : "Edit",
-            packageBuildRunning ? "Build running" : "Background idle",
-            ImGui::GetIO().Framerate,
-            ImGui::GetIO().Framerate > 0.0f ? 1000.0f / ImGui::GetIO().Framerate : 0.0f);
-    }
-    ImGui::End();
-    ImGui::PopStyleVar();
-}
-
-void Editor::BeginDockSpace()
-{
-    ImGuiWindowFlags windowFlags =
-        ImGuiWindowFlags_MenuBar | ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoTitleBar |
-        ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove |
-        ImGuiWindowFlags_NoBringToFrontOnFocus | ImGuiWindowFlags_NoNavFocus;
-
-    const ImGuiViewport* viewport = ImGui::GetMainViewport();
-    ImGui::SetNextWindowPos(viewport->Pos);
-    ImGui::SetNextWindowSize(viewport->Size);
-    ImGui::SetNextWindowViewport(viewport->ID);
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 0.0f);
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
-    ImGui::Begin("DockSpaceRoot", nullptr, windowFlags);
-    ImGui::PopStyleVar(2);
-
-    const ImGuiID dockspaceID = ImGui::GetID("MainDockSpace");
-    ImGui::DockSpace(dockspaceID, ImVec2(0.0f, -24.0f * themeSettings.dpiScale), ImGuiDockNodeFlags_PassthruCentralNode);
-
-    if (rebuildDockLayout)
-    {
-        const EditorLayoutSpec& spec = EditorLayout::Describe(activeLayoutPreset);
-        ImGui::DockBuilderRemoveNode(dockspaceID);
-        ImGui::DockBuilderAddNode(dockspaceID, ImGuiDockNodeFlags_DockSpace);
-        ImGui::DockBuilderSetNodeSize(dockspaceID, viewport->Size);
-
-        ImGuiID dockMain = dockspaceID;
-        ImGuiID dockLeft = 0;
-        ImGuiID dockRight = 0;
-        ImGuiID dockBottom = 0;
-        ImGui::DockBuilderSplitNode(dockMain, ImGuiDir_Left, spec.leftRatio, &dockLeft, &dockMain);
-        ImGui::DockBuilderSplitNode(dockMain, ImGuiDir_Right, spec.rightRatio, &dockRight, &dockMain);
-        ImGui::DockBuilderSplitNode(dockMain, ImGuiDir_Down, spec.bottomRatio, &dockBottom, &dockMain);
-        for (const auto& panel : spec.leftPanels) ImGui::DockBuilderDockWindow(panel.c_str(), dockLeft);
-        for (const auto& panel : spec.centrePanels) ImGui::DockBuilderDockWindow(panel.c_str(), dockMain);
-        for (const auto& panel : spec.rightPanels) ImGui::DockBuilderDockWindow(panel.c_str(), dockRight);
-        for (const auto& panel : spec.bottomPanels) ImGui::DockBuilderDockWindow(panel.c_str(), dockBottom);
-        ImGui::DockBuilderFinish(dockspaceID);
-        rebuildDockLayout = false;
-    }
-    ImGui::End();
 }
 
 void Editor::TogglePlayMode()
@@ -8277,6 +8247,7 @@ void Editor::DrawProjectSettingsPanel()
             FormatByteSize(lastPackageResult.dynamicLibraryBytes).c_str(),
             lastPackageResult.copiedDllCount,
             lastPackageResult.skippedDebugDllCount);
+        if (!lastPackageResult.buildId.empty()) ImGui::TextDisabled("Build ID: %s", lastPackageResult.buildId.c_str());
     }
     ImGui::EndChild();
 
@@ -8352,6 +8323,11 @@ void Editor::DrawProjectSettingsPanel()
     {
         buildSettingsDirty = true;
     }
+    if (ImGui::Checkbox("Cook Referenced Assets Only", &editableBuildProfile.cookReferencedOnly))
+    {
+        buildSettingsDirty = true;
+    }
+    DrawMutedWrapped("Shipping always strips source assets, development scripts, debug UI, and unused loose files. Add package-only loose paths to buildProfile.explicitLooseAssets in the project file.");
 
     ImGui::SeparatorText("Scenes");
 
@@ -8427,9 +8403,7 @@ void Editor::DrawProjectSettingsPanel()
 
     if (ImGui::Button("Save Build Settings", ImVec2(170.0f, 34.0f)))
     {
-        const std::filesystem::path buildOutput = std::filesystem::path(outputFolderBuffer).is_absolute()
-            ? std::filesystem::path(outputFolderBuffer)
-            : project.rootPath / outputFolderBuffer;
+        const std::filesystem::path buildOutput = std::filesystem::path(outputFolderBuffer);
 
         ProjectManager::UpdateBuildSettings(
             buildOutput,

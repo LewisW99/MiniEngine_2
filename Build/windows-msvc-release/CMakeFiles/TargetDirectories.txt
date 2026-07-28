@@ -1,3 +1,0 @@
-C:/Users/Lewis/source/repos/MiniEngine/build/windows-msvc-release/CMakeFiles/MiniEngine.dir
-C:/Users/Lewis/source/repos/MiniEngine/build/windows-msvc-release/CMakeFiles/ALL_BUILD.dir
-C:/Users/Lewis/source/repos/MiniEngine/build/windows-msvc-release/CMakeFiles/ZERO_CHECK.dir

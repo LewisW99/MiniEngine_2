@@ -14,8 +14,10 @@
 #include <optional>
 #include <sstream>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 #ifdef _WIN32
@@ -23,7 +25,9 @@
 #define NOMINMAX
 #include <Windows.h>
 #include <Psapi.h>
+#include <Shellapi.h>
 #pragma comment(lib, "Psapi.lib")
+#pragma comment(lib, "Shell32.lib")
 #ifdef near
 #undef near
 #endif
@@ -32,6 +36,8 @@
 #endif
 #endif
 
+#include "../Engine/Core/PathEncoding.h"
+#include "../Engine/Diagnostics/CrashReportPrivacy.h"
 #include "../Engine/Core/Memory/LinearAllocator.h"
 #include "../Engine/Core/Memory/StackAllocator.h"
 #include "../Engine/Core/Memory/PoolAllocator.h"
@@ -52,6 +58,7 @@
 #include "../Engine/Runtime/SceneTransitionManager.h"
 #include "../Engine/Streaming/StreamingManager.h"
 #include "../Engine/Version.h"
+#include "../Engine/Packaging/PackageManifest.h"
 
 #include "../Engine/Renderer.h"
 #include "../Engine/Rendering/Camera.h"
@@ -112,6 +119,52 @@
 #include "../Engine/Components/TagComponent.h"
 #include "../Engine/AssetDatabase/AssetImporter.h"
 #include "../Engine/SceneSerializer.h"
+
+namespace
+{
+    std::vector<std::string> BuildUtf8CommandLine(int argc, char** argv)
+    {
+        std::vector<std::string> arguments;
+#ifdef _WIN32
+        int wideArgumentCount = 0;
+        LPWSTR* wideArguments = CommandLineToArgvW(GetCommandLineW(), &wideArgumentCount);
+        if (wideArguments != nullptr)
+        {
+            arguments.reserve(static_cast<size_t>(wideArgumentCount));
+            for (int index = 0; index < wideArgumentCount; ++index)
+            {
+                const int byteCount = WideCharToMultiByte(
+                    CP_UTF8, WC_ERR_INVALID_CHARS, wideArguments[index], -1,
+                    nullptr, 0, nullptr, nullptr);
+                if (byteCount <= 0)
+                {
+                    arguments.clear();
+                    break;
+                }
+
+                std::string utf8(static_cast<size_t>(byteCount), '\0');
+                if (WideCharToMultiByte(
+                    CP_UTF8, WC_ERR_INVALID_CHARS, wideArguments[index], -1,
+                    utf8.data(), byteCount, nullptr, nullptr) <= 0)
+                {
+                    arguments.clear();
+                    break;
+                }
+                utf8.pop_back();
+                arguments.push_back(std::move(utf8));
+            }
+            LocalFree(wideArguments);
+        }
+#endif
+        if (arguments.empty())
+        {
+            arguments.reserve(static_cast<size_t>(std::max(argc, 0)));
+            for (int index = 0; index < argc; ++index)
+                arguments.emplace_back(argv[index] != nullptr ? argv[index] : "");
+        }
+        return arguments;
+    }
+}
 
 size_t ParseSizeValue(const std::unordered_map<std::string, std::string>& config,
     const std::string& key,
@@ -365,15 +418,19 @@ namespace
     std::filesystem::path GetExecutablePath()
     {
 #ifdef _WIN32
-        char pathBuffer[MAX_PATH] = {};
-        const DWORD length = GetModuleFileNameA(nullptr, pathBuffer, MAX_PATH);
-        return length > 0 ? std::filesystem::path(pathBuffer) : std::filesystem::current_path();
+        std::vector<wchar_t> pathBuffer(32768, L'\0');
+        const DWORD length = GetModuleFileNameW(nullptr, pathBuffer.data(), static_cast<DWORD>(pathBuffer.size()));
+        return length > 0 && length < pathBuffer.size()
+            ? std::filesystem::path(pathBuffer.data(), pathBuffer.data() + length)
+            : std::filesystem::current_path();
 #else
         return std::filesystem::current_path();
 #endif
     }
 
-    std::string BuildArgumentString(int argc, char** argv)
+    std::string BuildArgumentString(int argc, char** argv,
+        const std::filesystem::path& packageRoot,
+        const std::filesystem::path& workingDirectory)
     {
         std::ostringstream arguments;
         for (int index = 0; index < argc; ++index)
@@ -382,7 +439,14 @@ namespace
             {
                 arguments << ' ';
             }
-            arguments << '"' << (argv[index] != nullptr ? argv[index] : "") << '"';
+            std::string value = argv[index] != nullptr ? argv[index] : "";
+            const std::filesystem::path possiblePath = MiniEngine::PathEncoding::FromUtf8(value);
+            if (possiblePath.is_absolute())
+            {
+                value = "{AbsolutePath}/" + MiniEngine::PathEncoding::ToUtf8(possiblePath.filename());
+            }
+            value = CrashReportPrivacy::RedactText(std::move(value), packageRoot, workingDirectory);
+            arguments << '"' << value << '"';
         }
         return arguments.str();
     }
@@ -513,7 +577,10 @@ namespace
         try
         {
             const std::filesystem::path executablePath = GetExecutablePath();
-            const std::filesystem::path logsRoot = executablePath.parent_path() / "Logs";
+            const std::filesystem::path packageRoot = executablePath.parent_path();
+            std::error_code workingDirectoryError;
+            const std::filesystem::path workingDirectory = std::filesystem::current_path(workingDirectoryError);
+            const std::filesystem::path logsRoot = packageRoot / "Logs";
             const std::filesystem::path crashRoot = logsRoot / "CrashReports";
             std::error_code ec;
             std::filesystem::create_directories(logsRoot, ec);
@@ -523,23 +590,37 @@ namespace
             const std::filesystem::path timestampedPath =
                 crashRoot / (CurrentUtcTimestampFileSafe() + "-fatal-error.json");
             const std::string nativeCode = FormatHexCode(nativeExceptionCode);
-            const std::string diagnosticTail = ReadTailForJson(logsRoot / "diagnostic_events.jsonl", 40);
-            const std::string runtimeLogTail = ReadTailForJson(logsRoot / "runtime.log", 80);
+            const std::string diagnosticTail = CrashReportPrivacy::RedactText(
+                ReadTailForJson(logsRoot / "diagnostic_events.jsonl", 40), packageRoot, workingDirectory);
+            const std::string runtimeLogTail = CrashReportPrivacy::RedactText(
+                ReadTailForJson(logsRoot / "runtime.log", 80), packageRoot, workingDirectory);
+            std::string buildId, packageProfile, activeScene;
+            if (const Result<PackageManifest> manifest = PackageManifest::Load(executablePath.parent_path() / "Config" / "package_manifest.json"); manifest)
+            {
+                buildId = manifest.Value().buildId;
+                packageProfile = manifest.Value().distribution;
+            }
+            const auto runtimeConfig = loadConfig(executablePath.parent_path() / "Config" / "runtime.cfg");
+            if (const auto found = runtimeConfig.find("build_profile"); found != runtimeConfig.end()) packageProfile = found->second;
+            if (const auto found = runtimeConfig.find("startup_scene"); found != runtimeConfig.end()) activeScene = found->second;
 
             std::ostringstream report;
             report
                 << "{\n"
                 << "  \"format\": \"MiniEngineFatalError\",\n"
-                << "  \"version\": 2,\n"
+                << "  \"version\": 3,\n"
                 << "  \"generatedAtUtc\": \"" << EscapeJsonString(timestampIso) << "\",\n"
                 << "  \"engineVersion\": \"" << EscapeJsonString(MiniEngineVersion::Version) << "\",\n"
+                << "  \"buildId\": \"" << EscapeJsonString(buildId) << "\",\n"
+                << "  \"packageProfile\": \"" << EscapeJsonString(packageProfile) << "\",\n"
+                << "  \"scene\": \"" << EscapeJsonString(activeScene) << "\",\n"
                 << "  \"errorType\": \"" << EscapeJsonString(errorType) << "\",\n"
                 << "  \"message\": \"" << EscapeJsonString(message) << "\",\n"
                 << "  \"nativeExceptionCode\": \"" << EscapeJsonString(nativeCode) << "\",\n"
                 << "  \"nativeExceptionAddress\": \"" << EscapeJsonString(nativeExceptionAddress) << "\",\n"
-                << "  \"executablePath\": \"" << EscapeJsonString(executablePath.string()) << "\",\n"
-                << "  \"workingDirectory\": \"" << EscapeJsonString(std::filesystem::current_path().string()) << "\",\n"
-                << "  \"arguments\": \"" << EscapeJsonString(BuildArgumentString(argc, argv)) << "\",\n"
+                << "  \"executablePath\": \"" << EscapeJsonString(MiniEngine::PathEncoding::ToUtf8(executablePath.filename())) << "\",\n"
+                << "  \"workingDirectory\": \"" << (workingDirectoryError ? "{Unavailable}" : "{Redacted}") << "\",\n"
+                << "  \"arguments\": \"" << EscapeJsonString(BuildArgumentString(argc, argv, packageRoot, workingDirectory)) << "\",\n"
 #ifdef _WIN32
                 << "  \"processId\": " << static_cast<unsigned long>(GetCurrentProcessId()) << ",\n"
                 << "  \"threadId\": " << static_cast<unsigned long>(GetCurrentThreadId()) << ",\n"
@@ -554,7 +635,7 @@ namespace
                 << "  \"processorCount\": " << std::thread::hardware_concurrency() << ",\n"
                 << "  \"diagnosticEventsTail\": \"" << EscapeJsonString(diagnosticTail) << "\",\n"
                 << "  \"runtimeLogTail\": \"" << EscapeJsonString(runtimeLogTail) << "\",\n"
-                << "  \"timestampedReportPath\": \"" << EscapeJsonString(timestampedPath.string()) << "\",\n"
+                << "  \"timestampedReportPath\": \"" << EscapeJsonString(CrashReportPrivacy::PackageRelativeDisplayPath(timestampedPath, packageRoot)) << "\",\n"
                 << "  \"recoveryHint\": \"Send Logs/fatal_error.json and Logs/CrashReports with a diagnostic bundle.\"\n"
                 << "}\n";
 
@@ -648,24 +729,34 @@ namespace
             return false;
         }
 
-        const auto config = loadConfig(runtimeConfigPath.string());
+        const auto config = loadConfig(runtimeConfigPath);
         options.runtimeRoot = executableDir;
         options.assetDir = executableDir / "Assets";
         options.configDir = executableDir / "Config";
+        auto resolveRuntimePath = [&](const std::string& stored, const bool requireExisting) -> std::filesystem::path
+        {
+            const Result<std::filesystem::path> resolved = SecurePath::ResolveContained(executableDir, stored, requireExisting);
+            if (!resolved)
+            {
+                AppendDiagnosticEvent(executableDir / "Logs", "runtime_path_rejected", stored + ":" + resolved.Error().message);
+                return {};
+            }
+            return resolved.Value();
+        };
 
         if (const auto sceneIt = config.find("startup_scene"); sceneIt != config.end())
         {
-            options.sceneOverride = executableDir / sceneIt->second;
+            options.sceneOverride = resolveRuntimePath(sceneIt->second, true);
         }
 
         if (const auto assetIt = config.find("asset_dir"); assetIt != config.end())
         {
-            options.assetDir = executableDir / assetIt->second;
+            options.assetDir = resolveRuntimePath(assetIt->second, true);
         }
 
         if (const auto configIt = config.find("config_dir"); configIt != config.end())
         {
-            options.configDir = executableDir / configIt->second;
+            options.configDir = resolveRuntimePath(configIt->second, true);
         }
 
         if (const auto gameIt = config.find("game_id"); gameIt != config.end())
@@ -698,9 +789,9 @@ namespace
         std::ostringstream detail;
         detail << "config=Config/runtime.cfg"
             << ";gameId=" << options.gameId
-            << ";startupScene=" << options.sceneOverride.generic_string()
-            << ";assetDir=" << options.assetDir.generic_string()
-            << ";configDir=" << options.configDir.generic_string()
+            << ";startupScene=" << CrashReportPrivacy::PackageRelativeDisplayPath(options.sceneOverride, executableDir)
+            << ";assetDir=" << CrashReportPrivacy::PackageRelativeDisplayPath(options.assetDir, executableDir)
+            << ";configDir=" << CrashReportPrivacy::PackageRelativeDisplayPath(options.configDir, executableDir)
             << ";renderProfile=" << options.renderProfile;
         AppendDiagnosticEvent(executableDir / "Logs", "runtime_config_applied", detail.str());
         return !options.sceneOverride.empty();
@@ -730,6 +821,29 @@ namespace
 
             checkFile("Config/runtime.cfg", "runtime config");
             checkFile("Config/runtime_manifest.json", "runtime manifest");
+            checkFile("Config/package_manifest.json", "package integrity manifest");
+            const Result<PackageManifest> packageManifest = PackageManifest::Load(executableDir / "Config" / "package_manifest.json");
+            if (!packageManifest)
+            {
+                std::cerr << "[RuntimeSelfCheck] " << packageManifest.Error().message << "\n";
+                AppendDiagnosticEvent(logsRoot, "runtime_package_integrity_failed", packageManifest.Error().message);
+                passed = false;
+            }
+            else
+            {
+                const Result<void> integrity = packageManifest.Value().Validate(executableDir, true);
+                if (!integrity)
+                {
+                    std::cerr << "[RuntimeSelfCheck] " << integrity.Error().message << ": " << integrity.Error().context << "\n";
+                    AppendDiagnosticEvent(logsRoot, "runtime_package_integrity_failed", integrity.Error().message + ":" + integrity.Error().context);
+                    passed = false;
+                }
+                else
+                {
+                    std::cout << "[RuntimeSelfCheck] Package integrity passed: " << packageManifest.Value().buildId << "\n";
+                    AppendDiagnosticEvent(logsRoot, "runtime_package_integrity_passed", packageManifest.Value().buildId);
+                }
+            }
 
             if (options.assetDir.empty())
             {
@@ -746,7 +860,7 @@ namespace
                 if (!exists)
                 {
                     AppendDiagnosticEvent(logsRoot, "runtime_package_self_check_missing",
-                        options.assetDir.generic_string());
+                        CrashReportPrivacy::PackageRelativeDisplayPath(options.assetDir, executableDir));
                     passed = false;
                 }
             }
@@ -762,11 +876,11 @@ namespace
                 std::error_code ec;
                 const bool exists = std::filesystem::exists(options.sceneOverride, ec) && !ec;
                 std::cout << "[RuntimeSelfCheck] " << (exists ? "Found " : "Missing ")
-                    << "startup scene: " << options.sceneOverride.filename().generic_string() << "\n";
+                    << "startup scene: " << MiniEngine::PathEncoding::ToUtf8(options.sceneOverride.filename()) << "\n";
                 if (!exists)
                 {
                     AppendDiagnosticEvent(logsRoot, "runtime_package_self_check_missing",
-                        options.sceneOverride.generic_string());
+                        MiniEngine::PathEncoding::ToUtf8(options.sceneOverride));
                     passed = false;
                 }
             }
@@ -793,27 +907,27 @@ namespace
                 options.launchMode = LaunchMode::GameRuntime;
                 if (i + 1 < argc && argv[i + 1][0] != '-')
                 {
-                    options.projectPath = argv[++i];
+                    options.projectPath = MiniEngine::PathEncoding::FromUtf8(argv[++i]);
                 }
             }
             else if (arg == "--project" && i + 1 < argc)
             {
-                options.projectPath = argv[++i];
+                options.projectPath = MiniEngine::PathEncoding::FromUtf8(argv[++i]);
             }
             else if ((arg == "--build-project" || arg == "--build-prototype") && i + 1 < argc)
             {
                 options.launchMode = LaunchMode::BuildProject;
-                options.projectPath = argv[++i];
+                options.projectPath = MiniEngine::PathEncoding::FromUtf8(argv[++i]);
             }
             else if (arg == "--create-project" && i + 1 < argc)
             {
                 options.launchMode = LaunchMode::CreateProject;
-                options.projectPath = argv[++i];
+                options.projectPath = MiniEngine::PathEncoding::FromUtf8(argv[++i]);
             }
             else if (arg == "--validate-project" && i + 1 < argc)
             {
                 options.launchMode = LaunchMode::ValidateProject;
-                options.projectPath = argv[++i];
+                options.projectPath = MiniEngine::PathEncoding::FromUtf8(argv[++i]);
             }
             else if (arg == "--simulate-crash-report")
             {
@@ -825,11 +939,11 @@ namespace
             }
             else if (arg == "--scene" && i + 1 < argc)
             {
-                options.sceneOverride = argv[++i];
+                options.sceneOverride = MiniEngine::PathEncoding::FromUtf8(argv[++i]);
             }
             else if (!arg.empty() && arg[0] != '-')
             {
-                const std::filesystem::path argumentPath = arg;
+                const std::filesystem::path argumentPath = MiniEngine::PathEncoding::FromUtf8(arg.c_str());
                 if (argumentPath.extension() == ".meproj")
                 {
                     options.projectPath = argumentPath;
@@ -912,7 +1026,7 @@ namespace
 
         if (!project.configPath.empty() && std::filesystem::exists(project.configPath))
         {
-            const auto config = loadConfig(project.configPath.string());
+            const auto config = loadConfig(project.configPath);
             if (const auto it = config.find("startup_scene"); it != config.end())
             {
                 const std::filesystem::path startup = it->second;
@@ -1128,8 +1242,8 @@ namespace
                 {
                     ImGui::Text("Benchmark Time: %.2f seconds", summary.totalBenchmarkMilliseconds / 1000.0);
                 }
-                ImGui::Text("Config: %s", configPath.string().c_str());
-                ImGui::Text("Report: %s", request.reportPath.string().c_str());
+                ImGui::Text("Config: %s", MiniEngine::PathEncoding::ToUtf8(configPath).c_str());
+                ImGui::Text("Report: %s", MiniEngine::PathEncoding::ToUtf8(request.reportPath).c_str());
                 if (summary.fallbackUsed)
                 {
                     ImGui::TextColored(ImVec4(1.0f, 0.80f, 0.35f, 1.0f),
@@ -1213,7 +1327,7 @@ int RunMiniEngine(int argc, char** argv) {
         AppendDiagnosticEvent(logsRoot, "crash_report_simulation_requested", "manual QA");
         WriteFatalErrorReport("simulated", "Simulated fatal error report for crash-reporting QA.", argc, argv);
         std::cout << "[CrashReport] Simulated fatal report written to "
-            << (logsRoot / "fatal_error.json") << "\n";
+            << MiniEngine::PathEncoding::ToUtf8(logsRoot / "fatal_error.json") << "\n";
         return 0;
     }
 
@@ -1227,7 +1341,7 @@ int RunMiniEngine(int argc, char** argv) {
 
     if (runtimeOptions.launchMode == LaunchMode::CreateProject)
     {
-        AppendDiagnosticEvent(logsRoot, "create_project_requested", runtimeOptions.projectPath.generic_string());
+        AppendDiagnosticEvent(logsRoot, "create_project_requested", MiniEngine::PathEncoding::ToUtf8(runtimeOptions.projectPath));
         if (runtimeOptions.projectPath.empty())
         {
             std::cerr << "[Project] Missing project path for --create-project\n";
@@ -1236,14 +1350,14 @@ int RunMiniEngine(int argc, char** argv) {
         }
 
         ProjectManager::Create(runtimeOptions.projectPath, ProjectCreateOptions{});
-        std::cout << "[Project] Created project at " << runtimeOptions.projectPath << "\n";
-        AppendDiagnosticEvent(logsRoot, "create_project_succeeded", runtimeOptions.projectPath.generic_string());
+        std::cout << "[Project] Created project at " << MiniEngine::PathEncoding::ToUtf8(runtimeOptions.projectPath) << "\n";
+        AppendDiagnosticEvent(logsRoot, "create_project_succeeded", MiniEngine::PathEncoding::ToUtf8(runtimeOptions.projectPath));
         return 0;
     }
 
     if (runtimeOptions.launchMode == LaunchMode::BuildProject)
     {
-        AppendDiagnosticEvent(logsRoot, "build_project_requested", runtimeOptions.projectPath.generic_string());
+        AppendDiagnosticEvent(logsRoot, "build_project_requested", MiniEngine::PathEncoding::ToUtf8(runtimeOptions.projectPath));
         std::string error;
         if (!PrototypeBuilder::Build(runtimeOptions.projectPath, &error))
         {
@@ -1252,14 +1366,14 @@ int RunMiniEngine(int argc, char** argv) {
             return -1;
         }
 
-        std::cout << "[Packaging] Project build created for " << runtimeOptions.projectPath << "\n";
-        AppendDiagnosticEvent(logsRoot, "build_project_succeeded", runtimeOptions.projectPath.generic_string());
+        std::cout << "[Packaging] Project build created for " << MiniEngine::PathEncoding::ToUtf8(runtimeOptions.projectPath) << "\n";
+        AppendDiagnosticEvent(logsRoot, "build_project_succeeded", MiniEngine::PathEncoding::ToUtf8(runtimeOptions.projectPath));
         return 0;
     }
 
     if (runtimeOptions.launchMode == LaunchMode::ValidateProject)
     {
-        AppendDiagnosticEvent(logsRoot, "validate_project_requested", runtimeOptions.projectPath.generic_string());
+        AppendDiagnosticEvent(logsRoot, "validate_project_requested", MiniEngine::PathEncoding::ToUtf8(runtimeOptions.projectPath));
         if (runtimeOptions.projectPath.empty())
         {
             std::cerr << "[Project] Missing project path for --validate-project\n";
@@ -1269,13 +1383,13 @@ int RunMiniEngine(int argc, char** argv) {
 
         if (!ProjectManager::Load(runtimeOptions.projectPath))
         {
-            std::cerr << "[Project] Failed validation load: " << runtimeOptions.projectPath << "\n";
-            AppendDiagnosticEvent(logsRoot, "validate_project_failed", runtimeOptions.projectPath.generic_string());
+            std::cerr << "[Project] Failed validation load: " << MiniEngine::PathEncoding::ToUtf8(runtimeOptions.projectPath) << "\n";
+            AppendDiagnosticEvent(logsRoot, "validate_project_failed", MiniEngine::PathEncoding::ToUtf8(runtimeOptions.projectPath));
             return -1;
         }
 
-        std::cout << "[Project] Validation load passed for " << runtimeOptions.projectPath << "\n";
-        AppendDiagnosticEvent(logsRoot, "validate_project_succeeded", runtimeOptions.projectPath.generic_string());
+        std::cout << "[Project] Validation load passed for " << MiniEngine::PathEncoding::ToUtf8(runtimeOptions.projectPath) << "\n";
+        AppendDiagnosticEvent(logsRoot, "validate_project_succeeded", MiniEngine::PathEncoding::ToUtf8(runtimeOptions.projectPath));
         return 0;
     }
 
@@ -1452,12 +1566,12 @@ int RunMiniEngine(int argc, char** argv) {
     }
 
     auto config = configPath.has_value()
-        ? loadConfig(configPath->string())
+        ? loadConfig(*configPath)
         : std::unordered_map<std::string, std::string>{};
     if (configPath.has_value())
     {
         const MachineTuningConfigHealth configHealth = InspectEngineConfig(*configPath);
-        std::cout << "[Startup] Engine config: " << configPath->string() << "\n";
+        std::cout << "[Startup] Engine config: " << MiniEngine::PathEncoding::ToUtf8(configPath->filename()) << "\n";
         std::cout << "[Startup] Machine profile: "
             << (configHealth.schemaCurrent ? "schema current" : "schema stale")
             << ", " << (configHealth.machineTuned ? "tuned" : "fallback")
@@ -1570,8 +1684,8 @@ int RunMiniEngine(int argc, char** argv) {
         {
             if (scenePath.empty() || !std::filesystem::exists(scenePath))
             {
-                std::cerr << "[Runtime] Scene not found: " << scenePath << "\n";
-                AppendDiagnosticEvent(logsRoot, "runtime_scene_missing", scenePath.generic_string());
+                std::cerr << "[Runtime] Scene not found: " << MiniEngine::PathEncoding::ToUtf8(scenePath) << "\n";
+                AppendDiagnosticEvent(logsRoot, "runtime_scene_missing", CrashReportPrivacy::PackageRelativeDisplayPath(scenePath, executableDir));
                 return false;
             }
 
@@ -1602,8 +1716,8 @@ int RunMiniEngine(int argc, char** argv) {
             telemetry.sceneLoadMilliseconds =
                 std::chrono::duration<double, std::milli>(
                     std::chrono::high_resolution_clock::now() - sceneLoadStart).count();
-            telemetry.loadedScene = scenePath.generic_string();
-            std::cout << "[Runtime] Loaded scene: " << scenePath
+            telemetry.loadedScene = CrashReportPrivacy::PackageRelativeDisplayPath(scenePath, executableDir);
+            std::cout << "[Runtime] Loaded scene: " << MiniEngine::PathEncoding::ToUtf8(scenePath)
                 << " (" << transition.restoredObjects << " persistent restored)\n";
             AppendDiagnosticEvent(logsRoot, "runtime_scene_loaded", transition.message);
             return true;
@@ -1696,13 +1810,13 @@ int RunMiniEngine(int argc, char** argv) {
             runtimeOptions.projectPath.extension() == ".meproj")
         {
             AppendDiagnosticEvent(logsRoot, "editor_project_load_requested",
-                runtimeOptions.projectPath.generic_string());
+                MiniEngine::PathEncoding::ToUtf8(runtimeOptions.projectPath));
             if (ProjectManager::Load(runtimeOptions.projectPath))
             {
                 std::cout << "[Project] Opened project from command line: "
-                    << runtimeOptions.projectPath << "\n";
+                    << MiniEngine::PathEncoding::ToUtf8(runtimeOptions.projectPath) << "\n";
                 AppendDiagnosticEvent(logsRoot, "editor_project_load_succeeded",
-                    runtimeOptions.projectPath.generic_string());
+                    MiniEngine::PathEncoding::ToUtf8(runtimeOptions.projectPath));
                 RecentProjects::Add(runtimeOptions.projectPath);
                 applyProjectSettings(ProjectManager::GetActive());
                 inputSystem.LoadBindings((ProjectManager::GetActive().rootPath / "Config" / "input_bindings.json").string());
@@ -1711,9 +1825,9 @@ int RunMiniEngine(int argc, char** argv) {
             }
             else
             {
-                std::cerr << "[Project] Failed to open project: " << runtimeOptions.projectPath << "\n";
+                std::cerr << "[Project] Failed to open project: " << MiniEngine::PathEncoding::ToUtf8(runtimeOptions.projectPath) << "\n";
                 AppendDiagnosticEvent(logsRoot, "editor_project_load_failed",
-                    runtimeOptions.projectPath.generic_string());
+                    MiniEngine::PathEncoding::ToUtf8(runtimeOptions.projectPath));
                 running = false;
             }
         }
@@ -1727,7 +1841,7 @@ int RunMiniEngine(int argc, char** argv) {
                 ? runtimeOptions.runtimeRoot / "Config" / "game.cfg"
                 : runtimeOptions.configDir / "game.cfg";
             AppendDiagnosticEvent(logsRoot, "runtime_layout_load_requested",
-                runtimeOptions.runtimeRoot.generic_string());
+                CrashReportPrivacy::PackageRelativeDisplayPath(runtimeOptions.runtimeRoot, executableDir));
             ProjectManager::LoadRuntimeLayout(
                 runtimeOptions.gameId,
                 runtimeOptions.runtimeRoot,
@@ -1735,28 +1849,28 @@ int RunMiniEngine(int argc, char** argv) {
                 runtimeOptions.sceneOverride,
                 runtimeConfigPath);
             std::ostringstream layoutDetail;
-            layoutDetail << "root=" << runtimeOptions.runtimeRoot.generic_string()
-                << ";scene=" << runtimeOptions.sceneOverride.generic_string()
-                << ";assets=" << runtimeOptions.assetDir.generic_string()
-                << ";config=" << runtimeConfigPath.generic_string()
+            layoutDetail << "root=" << CrashReportPrivacy::PackageRelativeDisplayPath(runtimeOptions.runtimeRoot, executableDir)
+                << ";scene=" << CrashReportPrivacy::PackageRelativeDisplayPath(runtimeOptions.sceneOverride, executableDir)
+                << ";assets=" << CrashReportPrivacy::PackageRelativeDisplayPath(runtimeOptions.assetDir, executableDir)
+                << ";config=" << CrashReportPrivacy::PackageRelativeDisplayPath(runtimeConfigPath, executableDir)
                 << ";renderProfile=" << runtimeOptions.renderProfile;
             AppendDiagnosticEvent(logsRoot, "runtime_layout_loaded", layoutDetail.str());
         }
         else
         {
             AppendDiagnosticEvent(logsRoot, "runtime_project_load_requested",
-                runtimeOptions.projectPath.generic_string());
+                MiniEngine::PathEncoding::ToUtf8(runtimeOptions.projectPath));
             if (runtimeOptions.projectPath.empty() || !ProjectManager::Load(runtimeOptions.projectPath))
             {
                 std::cerr << "[Runtime] Failed to load project for --game mode.\n";
                 AppendDiagnosticEvent(logsRoot, "runtime_project_load_failed",
-                    runtimeOptions.projectPath.generic_string());
+                    MiniEngine::PathEncoding::ToUtf8(runtimeOptions.projectPath));
                 running = false;
             }
             else
             {
                 AppendDiagnosticEvent(logsRoot, "runtime_project_load_succeeded",
-                    runtimeOptions.projectPath.generic_string());
+                    MiniEngine::PathEncoding::ToUtf8(runtimeOptions.projectPath));
             }
         }
         telemetry.projectLoadMilliseconds =
@@ -2034,7 +2148,7 @@ int RunMiniEngine(int argc, char** argv) {
                 {
                     ImGui::ClearActiveID();
                     AppendDiagnosticEvent(logsRoot, "startup_project_chosen",
-                        result.projectPath.generic_string());
+                        MiniEngine::PathEncoding::ToUtf8(result.projectPath));
 
                     bool projectReady = false;
 
@@ -2055,7 +2169,7 @@ int RunMiniEngine(int argc, char** argv) {
                     if (projectReady)
                     {
                         AppendDiagnosticEvent(logsRoot, "startup_project_ready",
-                            result.projectPath.generic_string());
+                            MiniEngine::PathEncoding::ToUtf8(result.projectPath));
                         if (ProjectManager::HasActiveProject())
                         {
                             applyProjectSettings(ProjectManager::GetActive());
@@ -2076,7 +2190,7 @@ int RunMiniEngine(int argc, char** argv) {
                     else
                     {
                         AppendDiagnosticEvent(logsRoot, "startup_project_failed",
-                            result.projectPath.generic_string());
+                            MiniEngine::PathEncoding::ToUtf8(result.projectPath));
                         startupScreen->NotifyLoadError();
                     }
                 }
@@ -2124,7 +2238,7 @@ int RunMiniEngine(int argc, char** argv) {
 
     if (restartAfterShutdown)
     {
-        AppendDiagnosticEvent(logsRoot, "process_restart_requested", executablePath.generic_string());
+        AppendDiagnosticEvent(logsRoot, "process_restart_requested", MiniEngine::PathEncoding::ToUtf8(executablePath.filename()));
         RestartMiniEngineProcess(executablePath, std::filesystem::current_path());
     }
 
@@ -2133,6 +2247,14 @@ int RunMiniEngine(int argc, char** argv) {
 
 int main(int argc, char** argv)
 {
+    std::vector<std::string> utf8Arguments = BuildUtf8CommandLine(argc, argv);
+    std::vector<char*> utf8ArgumentPointers;
+    utf8ArgumentPointers.reserve(utf8Arguments.size());
+    for (std::string& argument : utf8Arguments)
+        utf8ArgumentPointers.push_back(argument.data());
+    argc = static_cast<int>(utf8ArgumentPointers.size());
+    argv = utf8ArgumentPointers.data();
+
 #ifdef _WIN32
     g_LastArgc = argc;
     g_LastArgv = argv;

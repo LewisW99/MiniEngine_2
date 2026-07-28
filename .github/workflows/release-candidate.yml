@@ -1,0 +1,143 @@
+name: Release Candidate Matrix
+
+on:
+  pull_request:
+    paths:
+      - "Engine/**"
+      - "Demo/**"
+      - "Tests/**"
+      - "Config/**"
+      - "installer/**"
+      - "tools/**"
+      - "CMakeLists.txt"
+      - "CMakePresets.json"
+      - "vcpkg.json"
+      - ".github/workflows/release-candidate.yml"
+  push:
+    branches: [main, master]
+  workflow_dispatch:
+
+concurrency:
+  group: rc-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  msvc:
+    name: MSVC ${{ matrix.configuration }}
+    runs-on: windows-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        configuration: [Debug, Release]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: lukka/get-cmake@latest
+      - name: Restore manifest dependencies
+        shell: pwsh
+        run: vcpkg install --triplet x64-windows
+      - name: Locate MSBuild
+        id: msbuild
+        shell: pwsh
+        run: |
+          $path = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.Component.MSBuild -find MSBuild\**\Bin\MSBuild.exe | Select-Object -First 1
+          if (-not $path) { throw "MSBuild was not found." }
+          "path=$path" >> $env:GITHUB_OUTPUT
+      - name: Build solution with compile-time binary log
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Path .\Build\Reports -Force | Out-Null
+          & "${{ steps.msbuild.outputs.path }}" .\MiniEngine.sln /m /nodeReuse:false /v:minimal /p:Configuration=${{ matrix.configuration }} /p:Platform=x64 /bl:.\Build\Reports\compile-${{ matrix.configuration }}.binlog
+      - name: Editor ownership and include-cost budget
+        shell: pwsh
+        run: '.\tools\report-editor-ownership.ps1 -OutputPath .\Build\Reports\editor-ownership-${{ matrix.configuration }}.json -FailOnBudget'
+      - name: Run complete test harness
+        shell: pwsh
+        run: '.\x64\${{ matrix.configuration }}\Tests.exe --report .\Build\Reports\Tests-${{ matrix.configuration }}.json'
+      - name: Bounded malformed-input gate
+        shell: pwsh
+        run: '.\tools\run-malformed-input-fuzz.ps1 -Configuration ${{ matrix.configuration }} -Iterations 64 -ReportPath .\Build\Reports\fuzz-${{ matrix.configuration }}.json'
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: rc-msvc-${{ matrix.configuration }}
+          path: Build/Reports/
+
+  analysis:
+    name: clang-cl ASan and MSVC analysis
+    runs-on: windows-latest
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        preset: [windows-clang-asan, windows-msvc-analysis]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: lukka/get-cmake@latest
+      - name: Restore manifest dependencies
+        shell: pwsh
+        run: vcpkg install --triplet x64-windows
+      - name: Configure
+        shell: pwsh
+        run: cmake --preset ${{ matrix.preset }}
+      - name: Build
+        shell: pwsh
+        run: cmake --build --preset ${{ matrix.preset }}
+
+  content-and-package:
+    name: Shaders, cooking, packaging, and render fixtures
+    runs-on: windows-latest
+    timeout-minutes: 60
+    needs: msvc
+    steps:
+      - uses: actions/checkout@v4
+      - name: Restore manifest dependencies
+        shell: pwsh
+        run: vcpkg install --triplet x64-windows
+      - name: Build Release
+        shell: pwsh
+        run: |
+          $msbuild = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.Component.MSBuild -find MSBuild\**\Bin\MSBuild.exe | Select-Object -First 1
+          & $msbuild .\MiniEngine.sln /m /nodeReuse:false /v:minimal /p:Configuration=Release /p:Platform=x64
+      - name: Validate shader source inventory
+        shell: pwsh
+        run: |
+          $required = @("scene.vert","scene.frag","post.vert","post.frag","shadow.vert","shadow.frag","particle.vert","particle.frag")
+          foreach ($name in $required) { if (-not (Test-Path (Join-Path ".\Engine\Shaders" $name))) { throw "Missing shader: $name" } }
+      - name: Cook and package acceptance project
+        shell: pwsh
+        run: '.\x64\Release\Demo.exe --build-project .\Samples\RuntimeGameplayAcceptance\RuntimeGameplayAcceptance.meproj'
+      - name: Audit package
+        shell: pwsh
+        run: '.\tools\package-clean-machine-audit.ps1 -PackageRoot .\Samples\RuntimeGameplayAcceptance\PackagedBuild'
+      - name: Render regression comparator
+        shell: pwsh
+        run: '.\tools\run-render-regression.ps1'
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: rc-package-evidence
+          path: |
+            Build/Reports/
+            Samples/RuntimeGameplayAcceptance/PackagedBuild/Config/*.json
+            Samples/RuntimeGameplayAcceptance/PackagedBuild/Logs/
+
+  supply-chain:
+    name: Source archive, licences, and SBOM
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Audit source archive
+        shell: pwsh
+        run: '.\tools\audit-source-archive.ps1'
+      - name: Generate licence report
+        shell: pwsh
+        run: '.\tools\generate-third-party-notices.ps1 -OutputPath Build\Reports\THIRD_PARTY_NOTICES.md'
+      - name: Generate SPDX SBOM
+        shell: pwsh
+        run: '.\tools\generate-sbom.ps1'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rc-supply-chain
+          path: Build/Reports/

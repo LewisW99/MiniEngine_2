@@ -67,3 +67,13 @@ Then collect it:
 3. Add defensive validation around malformed project data when it prevents a crash.
 4. Add regression tests when the touched system is in the test harness and tests are being run for that milestone.
 5. Update `docs/MIGRATIONS.md` when the fix changes saved data behavior.
+
+## Build-Aware Privacy-Safe Reports
+
+Fatal report schema version 3 records build ID, package profile, active scene, error type, process/thread context, and bounded log tails. Executable and report paths are package-relative; working directories are redacted; absolute command arguments and user-profile/package roots are removed from report text. Packaged diagnostic events use package-relative paths.
+
+Validate a real package, including a package path containing spaces and non-ASCII characters, with:
+
+    .\tools\validate-crash-report-privacy.ps1 -PackageRoot path\to\ShippingPackage
+
+The validator checks schema identity, required build context, rooted fields, repository paths, package roots, and user-profile leakage. It does not upload a report.

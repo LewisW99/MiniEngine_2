@@ -115,3 +115,29 @@ Or run the full clean verification path:
 ## Adding Tests
 
 Add focused suites to `Tests.exe` before changing fragile engine behavior. Keep tests deterministic, file-system cleanup scoped to `_MiniEngineTest_*` directories, and avoid requiring an OpenGL context unless the suite is explicitly a renderer smoke test.
+
+## Phase 15–17 Production Evidence
+
+Run the current focused production tools after both solution configurations pass:
+
+    .\tools\run-malformed-input-fuzz.ps1 -Configuration Debug
+    .\tools\run-malformed-input-fuzz.ps1 -Configuration Release -ReportPath Build\Reports\malformed-input-fuzz-release.json
+    .\tools\run-render-regression.ps1
+    .\tools\run-rc-stress.ps1 -Configuration Release -Mode bounded
+    .\tools\audit-source-archive.ps1
+    .\tools\generate-sbom.ps1
+
+The checked-in PPM render fixtures validate comparator behavior and deterministic CPU-side cases; they are not reference-GPU evidence. Bounded stress is not the eight-hour/100-cycle certification run. RC candidate and sign-off tools leave the gate false until Config/rc-external-evidence.json is populated with evidence for the same build ID.
+
+
+## Post-RC Phase 19-21 validation
+
+Run the focused suites after building either configuration:
+
+```powershell
+.\x64\Debug\Tests.exe --suite "Editor Ownership" --suite "Universal Search" --suite "Visual Graph Interaction"
+.\x64\Release\Tests.exe --suite "Editor Ownership" --suite "Universal Search" --suite "Visual Graph Interaction"
+.\tools\report-editor-ownership.ps1 -FailOnBudget
+```
+
+For manual Phase 21 review, open a visual graph, create `Begin Play -> Set Position` and `Tick -> Rotate` using only the keyboard after opening node search, then repeat with pin dragging. Verify pin filtering, autoconnection, reroute creation, group collapse/movement, undo/redo, minimap framing, breakpoints, watches, diagnostics navigation, and a large graph at the project DPI scale.

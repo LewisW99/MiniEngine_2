@@ -1,5 +1,6 @@
 #include "pch.h"
 #include "ConfigReader.h"
+#include "Core/PathEncoding.h"
 #include <algorithm>
 #include <cctype>
 #include <fstream>
@@ -23,12 +24,12 @@ namespace
     }
 }
 
-std::unordered_map<std::string, std::string> loadConfig(const std::string& filename) {
+std::unordered_map<std::string, std::string> loadConfig(const std::filesystem::path& filename) {
     std::unordered_map<std::string, std::string> config;
     std::ifstream file(filename);
 
     if (!file.is_open()) {
-        std::cerr << "[ConfigReader] No config file found: " << filename << "\n";
+        std::cerr << "[ConfigReader] No config file found: " << MiniEngine::PathEncoding::ToUtf8(filename) << "\n";
         return config; // return empty map
     }
 
@@ -52,4 +53,8 @@ std::unordered_map<std::string, std::string> loadConfig(const std::string& filen
     }
 
     return config;
+}
+
+std::unordered_map<std::string, std::string> loadConfig(const std::string& filename) {
+    return loadConfig(MiniEngine::PathEncoding::FromUtf8(filename));
 }

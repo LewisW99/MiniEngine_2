@@ -293,6 +293,11 @@
     <ClInclude Include="Assets\CookedAssetFormat.h"><Filter>Core\Header Files</Filter></ClInclude>
     <ClInclude Include="Assets\CookedAssetManifest.h"><Filter>Core\Header Files</Filter></ClInclude>
     <ClInclude Include="Core\EngineResult.h"><Filter>Core\Header Files</Filter></ClInclude>
+    <ClInclude Include="Core\Sha256.h"><Filter>Core\Header Files</Filter></ClInclude>
+    <ClInclude Include="Core\PathEncoding.h"><Filter>Core\Header Files</Filter></ClInclude>
+    <ClInclude Include="Diagnostics\CrashReportPrivacy.h"><Filter>Runtime</Filter></ClInclude>
+    <ClInclude Include="Packaging\PackageManifest.h"><Filter>Runtime</Filter></ClInclude>
+    <ClInclude Include="Packaging\SecurePath.h"><Filter>Runtime</Filter></ClInclude>
     <ClInclude Include="ECS\BuiltinComponentMetadata.h"><Filter>ECS</Filter></ClInclude>
     <ClInclude Include="ECS\ComponentMetadata.h"><Filter>ECS</Filter></ClInclude>
     <ClInclude Include="Serialization\AtomicJsonFile.h"><Filter>Core\Header Files</Filter></ClInclude>
@@ -428,8 +433,10 @@
   <ItemGroup>
     <ClInclude Include="Rendering\RenderFoundation.h"><Filter>Rendering</Filter></ClInclude>
     <ClInclude Include="Scripting\VisualGraphLanguage.h"><Filter>Scripting</Filter></ClInclude>
+    <ClInclude Include="Scripting\VisualGraphSemantics.h"><Filter>Scripting</Filter></ClInclude>
     <ClCompile Include="Rendering\RenderFoundation.cpp"><Filter>Rendering</Filter></ClCompile>
     <ClCompile Include="Scripting\VisualGraphLanguage.cpp"><Filter>Scripting</Filter></ClCompile>
+    <ClCompile Include="Scripting\VisualGraphSemantics.cpp"><Filter>Scripting</Filter></ClCompile>
     <None Include="Shaders\scene.vert"><Filter>Rendering</Filter></None>
     <None Include="Shaders\scene.frag"><Filter>Rendering</Filter></None>
     <None Include="Shaders\debug.vert"><Filter>Rendering</Filter></None>

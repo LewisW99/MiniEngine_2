@@ -24,6 +24,10 @@
     <ClCompile Include="Editor.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
+    <ClCompile Include="Editor\EditorCommands.cpp"><Filter>Source Files</Filter></ClCompile>
+    <ClCompile Include="Editor\EditorShell.cpp"><Filter>Source Files</Filter></ClCompile>
+    <ClCompile Include="Editor\EditorPanelCoordinator.cpp"><Filter>Source Files</Filter></ClCompile>
+    <ClCompile Include="Editor\EditorSearchIntegration.cpp"><Filter>Source Files</Filter></ClCompile>
     <ClCompile Include="Editor\StartupScreen.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
@@ -47,6 +51,7 @@
     <ClInclude Include="Editor.h">
       <Filter>Header Files</Filter>
     </ClInclude>
+    <ClInclude Include="Editor\EditorPanelContext.h"><Filter>Header Files</Filter></ClInclude>
     <ClInclude Include="StartupScreen.h">
       <Filter>Header Files</Filter>
     </ClInclude>
@@ -63,6 +68,9 @@
       <Filter>Scripting</Filter>
     </ClInclude>
     <ClInclude Include="PrototypeBuilder.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="PackagingInputPlanner.h">
       <Filter>Header Files</Filter>
     </ClInclude>
     <ClInclude Include="MachineTuning.h">

@@ -127,3 +127,11 @@ PackagedBuild/
 ## Lua 2.0 Packaging
 
 The isolated asset worker compiles `.lua` sources into versioned `LuaBytecode` cooked envelopes using the bundled Lua compiler. Symbols are retained by default for script line diagnostics. `stripDebugSymbols: true` in asset metadata is an explicit opt-in. Bytecode is regenerated when source/settings/importer inputs change and is not portable across unrelated Lua VM versions. Player-facing APIs contain no editor host functions.
+
+## Deterministic Phase 15 Package Contract
+
+Shipping builds now write Config/package_manifest.json with SHA-256 file hashes, file roles, engine version, configuration, distribution, platform, dependency policy, and deterministic build ID. The package is built from referenced assets plus explicit loose inclusions; missing and cyclic dependencies block publication. Shipping strips authoring assets, source scripts, debug UI, and excluded content according to profile policy.
+
+Use tools/run-phase15-release-smoke.ps1 against an existing package to verify the signed update model, install/repair/uninstall preservation, corruption rejection, and Unicode path handling. Use tools/validate-crash-report-privacy.ps1 to launch the package crash simulation and reject personal or rooted paths. Release symbols are exported separately with tools/export-symbol-archive.ps1 and indexed by the exact build ID.
+
+MiniEnginePlayer.exe validates the package manifest and reads package-relative cooked data only. Game.exe remains the full gameplay launcher during incremental cooked-runtime migration. Production signing and clean-VM installer evidence are external release gates.

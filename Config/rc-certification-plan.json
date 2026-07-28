@@ -1,0 +1,28 @@
+{
+  "format": "MiniEngineRcCertificationPlan",
+  "version": 1,
+  "requirements": [
+    { "id": "cleanWindowsCheckout", "category": "build", "description": "Clean checkout build and package validation on Windows without inherited repository dependencies." },
+    { "id": "cleanVmInstallRepairUninstall", "category": "installer", "description": "Install, repair, update, rollback, retained-version selection, and uninstall on a clean Windows VM." },
+    { "id": "productionSigning", "category": "signing", "description": "Production payload and update manifest signatures verified using the protected production identity." },
+    { "id": "lowEndMachine", "category": "hardware", "machineClass": "low-end", "description": "Manual editor and packaged-player smoke on the declared low-end machine." },
+    { "id": "mainstreamMachine", "category": "hardware", "machineClass": "mainstream", "description": "Manual editor and packaged-player smoke on the declared mainstream machine." },
+    { "id": "highEndMachine", "category": "hardware", "machineClass": "high-end", "description": "Manual editor and packaged-player smoke on the declared high-end machine." },
+    { "id": "nvidiaRenderRegression", "category": "render", "gpuVendor": "nvidia", "description": "Strict reference render pass on the declared NVIDIA reference GPU." },
+    { "id": "amdRenderRegression", "category": "render", "gpuVendor": "amd", "description": "Tolerant render pass on a declared AMD GPU." },
+    { "id": "intelRenderRegression", "category": "render", "gpuVendor": "intel", "description": "Tolerant render pass on a declared Intel GPU." },
+    { "id": "eightHourSoak", "category": "stress", "minimumDurationHours": 8, "description": "Uninterrupted editor/player soak for at least eight hours." },
+    { "id": "hundredCycleRun", "category": "stress", "minimumCycles": 100, "description": "At least 100 play/scene lifecycle cycles, including shutdown-race and import-cancel coverage." },
+    { "id": "externalBetaNonDeveloper", "category": "beta", "role": "non-developer", "description": "Structured public workflow mission completed by a non-developer." },
+    { "id": "externalBetaProgrammer", "category": "beta", "role": "programmer", "description": "Structured scripting/debugging mission completed by a programmer." },
+    { "id": "manualEditorSmoke", "category": "manual", "description": "Manual editor, cooking, package launch, and diagnostics smoke." },
+    { "id": "deviceRestoreResizeFullscreen", "category": "render", "description": "Device restore, repeated resize, fullscreen transition, and recovery mission." }
+  ],
+  "policy": {
+    "allowedStatuses": [ "pending", "passed", "failed", "blocked" ],
+    "passedRequiresArtifact": true,
+    "artifactHashes": "sha256",
+    "buildIdBindingRequired": true,
+    "syntheticEvidenceAllowed": false
+  }
+}

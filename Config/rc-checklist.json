@@ -1,0 +1,14 @@
+{
+  "format": "MiniEngineRcChecklist",
+  "version": 1,
+  "sections": {
+    "build": ["debug", "release", "dependencies", "warnings", "shippingDlls"],
+    "editor": ["projectCrud", "undoRedo", "autosaveRecovery", "playCycles", "dpiLayout", "importCook", "scriptDiagnostics"],
+    "rendering": ["modern", "retro", "qualityFallback", "materialsLighting", "bake", "postLut", "deviceRecovery"],
+    "runtime": ["physics", "animation", "navigation", "audio", "runtimeUi", "sceneLifecycle", "streaming", "playerIsolation"],
+    "packaging": ["development", "shipping", "outsideTree", "installer", "updateRollback", "symbols"],
+    "compatibility": ["projectMigration", "packageFixtures", "futureVersionRefusal"],
+    "performance": ["potato", "balanced", "high", "leaks"],
+    "quality": ["p0p1", "p2Disposition", "externalBeta", "manualThreeClasses", "currentCommit"]
+  }
+}

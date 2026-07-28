@@ -86,10 +86,11 @@ $scriptPath = Join-Path $projectRoot "Assets\Scripts\SpinAndSave.lua"
 Test-RequiredFile $scriptPath "sample Lua objective script"
 
 if (Has-Property $project "buildProfile") {
-    if ([string]$project.buildProfile.renderProfile -eq "RetroPSX") {
+    if ([string]$project.buildProfile.renderProfile -eq "RetroPSX" -or
+        ([string]$project.buildProfile.renderProfile).StartsWith("psx-", [System.StringComparison]::OrdinalIgnoreCase)) {
         Add-AuditPassed "Retro PSX build profile"
     } else {
-        Add-AuditError "Sample buildProfile.renderProfile must be RetroPSX."
+        Add-AuditError "Sample buildProfile.renderProfile must select a Retro PSX profile."
     }
     if ([string]$project.buildProfile.profile -eq "Development") {
         Add-AuditPassed "Development sample build profile"

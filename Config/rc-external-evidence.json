@@ -1,0 +1,24 @@
+{
+  "format": "MiniEngineRcExternalEvidence",
+  "version": 1,
+  "buildId": "",
+  "items": {
+    "cleanWindowsCheckout": "pending",
+    "cleanVmInstallRepairUninstall": "pending",
+    "productionSigning": "pending",
+    "lowEndMachine": "pending",
+    "mainstreamMachine": "pending",
+    "highEndMachine": "pending",
+    "nvidiaRenderRegression": "pending",
+    "amdRenderRegression": "pending",
+    "intelRenderRegression": "pending",
+    "eightHourSoak": "pending",
+    "hundredCycleRun": "pending",
+    "externalBetaNonDeveloper": "pending",
+    "externalBetaProgrammer": "pending",
+    "manualEditorSmoke": "pending",
+    "deviceRestoreResizeFullscreen": "pending"
+  },
+  "evidencePaths": [],
+  "note": "Set an item to passed only when the referenced external evidence exists and matches buildId."
+}

@@ -31,6 +31,7 @@ PackagedBuild/
 !Build/*.props
 Build/Intermediate/
 Build/Reports/
+Build/ExternalEvidence/
 
 # Compiler/linker artifacts
 *.obj

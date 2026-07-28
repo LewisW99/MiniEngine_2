@@ -1,4 +1,5 @@
 #include "ProjectManager.h"
+#include "../../../Engine/Core/PathEncoding.h"
 #include <algorithm>
 #include <cctype>
 #include <chrono>
@@ -12,6 +13,7 @@
 #include "../../../Engine/ProjectContext.h"
 #include "../../../Engine/SceneSerializer.h"
 #include "../../../Engine/Version.h"
+#include "../../../Engine/Packaging/SecurePath.h"
 #include "../../../Engine/ECS/ComponentManager.h"
 #include "../../../Engine/ECS/EntityManager.h"
 #include "../../../Engine/ECS/EntityMeta.h"
@@ -24,6 +26,19 @@ bool ProjectManager::s_HasProject = false;
 namespace
 {
     constexpr int CurrentProjectVersion = 1;
+
+    bool ResolveProjectControlledPath(const std::filesystem::path& root, const std::string& stored,
+        std::filesystem::path& resolved, const bool requireExisting = false)
+    {
+        const Result<std::filesystem::path> candidate = SecurePath::ResolveContained(root, stored, requireExisting);
+        if (!candidate)
+        {
+            std::cerr << "[ProjectManager] Rejected project path " << stored << ": " << candidate.Error().message << "\n";
+            return false;
+        }
+        resolved = candidate.Value();
+        return true;
+    }
 
     std::string SanitizeSceneName(std::string sceneName)
     {
@@ -152,6 +167,12 @@ namespace
         fallback.copyAssets = ReadBool(*buildProfile, "copyAssets", fallback.copyAssets);
         fallback.copyScripts = ReadBool(*buildProfile, "copyScripts", fallback.copyScripts);
         fallback.includeDebugConsole = ReadBool(*buildProfile, "includeDebugConsole", fallback.includeDebugConsole);
+        fallback.cookReferencedOnly = ReadBool(*buildProfile, "cookReferencedOnly", fallback.cookReferencedOnly);
+        if (const auto loose = buildProfile->find("explicitLooseAssets"); loose != buildProfile->end() && loose->is_array())
+        {
+            fallback.explicitLooseAssets.clear();
+            for (const auto& value : *loose) if (value.is_string()) fallback.explicitLooseAssets.push_back(value.get<std::string>());
+        }
         return fallback;
     }
 
@@ -165,7 +186,9 @@ namespace
             { "renderProfile", settings.renderProfile },
             { "copyAssets", settings.copyAssets },
             { "copyScripts", settings.copyScripts },
-            { "includeDebugConsole", settings.includeDebugConsole }
+            { "includeDebugConsole", settings.includeDebugConsole },
+            { "cookReferencedOnly", settings.cookReferencedOnly },
+            { "explicitLooseAssets", settings.explicitLooseAssets }
         };
     }
 
@@ -196,7 +219,7 @@ namespace
 
                 ProjectSceneInfo scene;
                 scene.path = entry.path();
-                scene.name = entry.path().stem().string();
+                scene.name = MiniEngine::PathEncoding::ToUtf8(entry.path().stem());
 
                 const std::string storedPath = ToStoredPath(scene.path, project.rootPath);
                 const auto existingId = existingIdsByPath.find(storedPath);
@@ -207,7 +230,7 @@ namespace
 
         std::sort(refreshedScenes.begin(), refreshedScenes.end(), [](const ProjectSceneInfo& lhs, const ProjectSceneInfo& rhs)
             {
-                return lhs.path.generic_string() < rhs.path.generic_string();
+                return MiniEngine::PathEncoding::ToUtf8(lhs.path) < MiniEngine::PathEncoding::ToUtf8(rhs.path);
             });
 
         project.scenes = refreshedScenes;
@@ -727,7 +750,7 @@ void ProjectManager::Create(const std::filesystem::path& rootPath, const Project
     std::filesystem::create_directories(rootPath / "Scenes");
     std::filesystem::create_directories(rootPath / "Config");
 
-    s_ActiveProject.name = rootPath.filename().string();
+    s_ActiveProject.name = MiniEngine::PathEncoding::ToUtf8(rootPath.filename());
     s_ActiveProject.runtimeIdentifier = s_ActiveProject.name;
     s_ActiveProject.rootPath = rootPath;
     s_ActiveProject.projectFile = rootPath / (s_ActiveProject.name + ".meproj");
@@ -812,23 +835,18 @@ bool ProjectManager::Load(const std::filesystem::path& meprojPath)
             << projectPath << "\n";
     }
 
-    s_ActiveProject.name = ReadString(projectJson, "name", projectPath.stem().string());
+    s_ActiveProject.name = ReadString(projectJson, "name", MiniEngine::PathEncoding::ToUtf8(projectPath.stem()));
     s_ActiveProject.runtimeIdentifier = ReadString(projectJson, "runtimeId", s_ActiveProject.name);
-    s_ActiveProject.assetPath = root / ReadString(projectJson, "assetDir", std::string{ "Assets" });
-    const std::filesystem::path configDir = root / ReadString(projectJson, "configDir", std::string{ "Config" });
+    std::filesystem::path configDir;
+    if (!ResolveProjectControlledPath(root, ReadString(projectJson, "assetDir", "Assets"), s_ActiveProject.assetPath, true) ||
+        !ResolveProjectControlledPath(root, ReadString(projectJson, "configDir", "Config"), configDir) ||
+        !ResolveProjectControlledPath(root, ReadString(projectJson, "sceneDir", "Scenes"), s_ActiveProject.sceneDirectory, true) ||
+        !ResolveProjectControlledPath(root, ReadString(projectJson, "activeScene", "Scenes/Main.scene"), s_ActiveProject.scenePath) ||
+        !ResolveProjectControlledPath(root, ReadString(projectJson, "startupScene", "Scenes/Main.scene"), s_ActiveProject.startupScenePath) ||
+        !ResolveProjectControlledPath(root, ReadString(projectJson, "buildOutputDir", "PackagedBuild"), s_ActiveProject.buildOutputPath))
+        return false;
     s_ActiveProject.configPath = configDir / "game.cfg";
-    if (!std::filesystem::exists(s_ActiveProject.configPath))
-    {
-        s_ActiveProject.configPath = root / "game.cfg";
-    }
-    const std::filesystem::path sceneDir = root / ReadString(projectJson, "sceneDir", std::string{ "Scenes" });
-    s_ActiveProject.sceneDirectory = sceneDir;
-    s_ActiveProject.scenePath = root / ReadString(projectJson, "activeScene", std::string{ "Scenes/Main.scene" });
-    s_ActiveProject.startupScenePath = root / ReadString(projectJson, "startupScene", std::string{ "Scenes/Main.scene" });
-    const std::filesystem::path defaultBuildOutput = root / "PackagedBuild";
-    s_ActiveProject.buildOutputPath = projectJson.contains("buildOutputDir")
-        ? root / ReadString(projectJson, "buildOutputDir", std::string{ "PackagedBuild" })
-        : defaultBuildOutput;
+    if (!std::filesystem::exists(s_ActiveProject.configPath)) s_ActiveProject.configPath = root / "game.cfg";
     s_ActiveProject.scenes.clear();
     s_ActiveProject.buildScenes.clear();
     s_ActiveProject.startupSceneId.clear();
@@ -854,10 +872,10 @@ bool ProjectManager::Load(const std::filesystem::path& meprojPath)
             ProjectSceneInfo scene;
             scene.id = ReadString(sceneEntry, "id", GenerateSceneId());
             scene.name = ReadString(sceneEntry, "name", std::string{});
-            scene.path = root / ReadString(sceneEntry, "path", std::string{});
+            if (!ResolveProjectControlledPath(root, ReadString(sceneEntry, "path", std::string{}), scene.path)) return false;
             if (scene.name.empty())
             {
-                scene.name = scene.path.stem().string();
+                scene.name = MiniEngine::PathEncoding::ToUtf8(scene.path.stem());
             }
             s_ActiveProject.scenes.push_back(scene);
         }
@@ -888,12 +906,9 @@ bool ProjectManager::Load(const std::filesystem::path& meprojPath)
     if (SettingsManager::Load(root / "Config" / "settings.json", settings))
     {
         s_ActiveProject.runtimeIdentifier = settings.build.runtimeIdentifier;
-        s_ActiveProject.buildOutputPath = settings.build.outputFolder.is_absolute()
-            ? settings.build.outputFolder
-            : root / settings.build.outputFolder;
-        s_ActiveProject.startupScenePath = settings.build.startupScene.is_absolute()
-            ? settings.build.startupScene
-            : root / settings.build.startupScene;
+        if (!ResolveProjectControlledPath(root, settings.build.outputFolder.generic_string(), s_ActiveProject.buildOutputPath) ||
+            !ResolveProjectControlledPath(root, settings.build.startupScene.generic_string(), s_ActiveProject.startupScenePath))
+            return false;
     }
 
     RefreshSceneRegistry(s_ActiveProject);
@@ -911,7 +926,7 @@ void ProjectManager::LoadRuntimeLayout(
     const std::filesystem::path& startupScene,
     const std::filesystem::path& configPath)
 {
-    s_ActiveProject.name = projectName.empty() ? runtimeRoot.filename().string() : projectName;
+    s_ActiveProject.name = projectName.empty() ? MiniEngine::PathEncoding::ToUtf8(runtimeRoot.filename()) : projectName;
     s_ActiveProject.runtimeIdentifier = s_ActiveProject.name;
     s_ActiveProject.rootPath = runtimeRoot;
     s_ActiveProject.projectFile.clear();
@@ -1044,7 +1059,9 @@ void ProjectManager::UpdateBuildSettings(const std::filesystem::path& buildOutpu
 
     if (!buildOutputPath.empty())
     {
-        s_ActiveProject.buildOutputPath = buildOutputPath;
+        std::filesystem::path confinedOutput;
+        if (!ResolveProjectControlledPath(s_ActiveProject.rootPath, buildOutputPath.generic_string(), confinedOutput)) return;
+        s_ActiveProject.buildOutputPath = confinedOutput;
     }
     if (!runtimeIdentifier.empty())
     {

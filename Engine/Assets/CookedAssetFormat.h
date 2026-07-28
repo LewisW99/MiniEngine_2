@@ -1,6 +1,7 @@
 #pragma once
 
 #include "../Core/EngineResult.h"
+#include "../Core/PathEncoding.h"
 #include <array>
 #include <cstdint>
 #include <filesystem>
@@ -53,19 +54,20 @@ namespace CookedAssetFormat
     inline Result<void> Write(const std::filesystem::path& source, const std::filesystem::path& output, const CookedAssetKind kind)
     {
         std::ifstream input(source, std::ios::binary);
-        if (!input.is_open()) return Result<void>::Failure({ EngineErrorCode::Io, "Failed to open source asset", {}, source.generic_string() });
+        if (!input.is_open()) return Result<void>::Failure({ EngineErrorCode::Io, "Failed to open source asset", {}, MiniEngine::PathEncoding::ToUtf8(source) });
         input.seekg(0, std::ios::end);
         const std::streamoff end = input.tellg();
-        if (end < 0) return Result<void>::Failure({ EngineErrorCode::Io, "Failed to size source asset", {}, source.generic_string() });
+        if (end < 0) return Result<void>::Failure({ EngineErrorCode::Io, "Failed to size source asset", {}, MiniEngine::PathEncoding::ToUtf8(source) });
         const std::uint64_t payloadSize = static_cast<std::uint64_t>(end);
         input.seekg(0, std::ios::beg);
 
         std::error_code ec;
         std::filesystem::create_directories(output.parent_path(), ec);
-        if (ec) return Result<void>::Failure({ EngineErrorCode::Io, "Failed to create cooked directory", ec.message(), output.generic_string() });
-        const std::filesystem::path temporary = output.string() + ".tmp";
+        if (ec) return Result<void>::Failure({ EngineErrorCode::Io, "Failed to create cooked directory", ec.message(), MiniEngine::PathEncoding::ToUtf8(output) });
+        std::filesystem::path temporary = output;
+        temporary += ".tmp";
         std::ofstream cooked(temporary, std::ios::binary | std::ios::trunc);
-        if (!cooked.is_open()) return Result<void>::Failure({ EngineErrorCode::Io, "Failed to open cooked output", {}, temporary.generic_string() });
+        if (!cooked.is_open()) return Result<void>::Failure({ EngineErrorCode::Io, "Failed to open cooked output", {}, MiniEngine::PathEncoding::ToUtf8(temporary) });
         const std::uint32_t kindValue = static_cast<std::uint32_t>(kind);
         cooked.write(Magic.data(), static_cast<std::streamsize>(Magic.size()));
         cooked.write(reinterpret_cast<const char*>(&CurrentVersion), sizeof(CurrentVersion));
@@ -73,11 +75,11 @@ namespace CookedAssetFormat
         cooked.write(reinterpret_cast<const char*>(&payloadSize), sizeof(payloadSize));
         cooked << input.rdbuf();
         cooked.flush();
-        if (!cooked.good()) return Result<void>::Failure({ EngineErrorCode::Io, "Failed to write cooked output", {}, temporary.generic_string() });
+        if (!cooked.good()) return Result<void>::Failure({ EngineErrorCode::Io, "Failed to write cooked output", {}, MiniEngine::PathEncoding::ToUtf8(temporary) });
         cooked.close();
         std::filesystem::rename(temporary, output, ec);
         if (ec) { std::filesystem::remove(output, ec); ec.clear(); std::filesystem::rename(temporary, output, ec); }
-        return ec ? Result<void>::Failure({ EngineErrorCode::Io, "Failed to publish cooked output", ec.message(), output.generic_string() }) : Result<void>::Success();
+        return ec ? Result<void>::Failure({ EngineErrorCode::Io, "Failed to publish cooked output", ec.message(), MiniEngine::PathEncoding::ToUtf8(output) }) : Result<void>::Success();
     }
 
     inline Result<void> WritePayload(
@@ -87,10 +89,11 @@ namespace CookedAssetFormat
     {
         std::error_code ec;
         std::filesystem::create_directories(output.parent_path(), ec);
-        if (ec) return Result<void>::Failure({ EngineErrorCode::Io, "Failed to create cooked directory", ec.message(), output.generic_string() });
-        const std::filesystem::path temporary = output.string() + ".tmp";
+        if (ec) return Result<void>::Failure({ EngineErrorCode::Io, "Failed to create cooked directory", ec.message(), MiniEngine::PathEncoding::ToUtf8(output) });
+        std::filesystem::path temporary = output;
+        temporary += ".tmp";
         std::ofstream cooked(temporary, std::ios::binary | std::ios::trunc);
-        if (!cooked.is_open()) return Result<void>::Failure({ EngineErrorCode::Io, "Failed to open cooked output", {}, temporary.generic_string() });
+        if (!cooked.is_open()) return Result<void>::Failure({ EngineErrorCode::Io, "Failed to open cooked output", {}, MiniEngine::PathEncoding::ToUtf8(temporary) });
         const std::uint32_t kindValue = static_cast<std::uint32_t>(kind);
         const std::uint64_t payloadSize = payload.size();
         cooked.write(Magic.data(), static_cast<std::streamsize>(Magic.size()));
@@ -99,17 +102,17 @@ namespace CookedAssetFormat
         cooked.write(reinterpret_cast<const char*>(&payloadSize), sizeof(payloadSize));
         if (!payload.empty()) cooked.write(payload.data(), static_cast<std::streamsize>(payload.size()));
         cooked.flush();
-        if (!cooked.good()) return Result<void>::Failure({ EngineErrorCode::Io, "Failed to write cooked payload", {}, temporary.generic_string() });
+        if (!cooked.good()) return Result<void>::Failure({ EngineErrorCode::Io, "Failed to write cooked payload", {}, MiniEngine::PathEncoding::ToUtf8(temporary) });
         cooked.close();
         std::filesystem::rename(temporary, output, ec);
         if (ec) { std::filesystem::remove(output, ec); ec.clear(); std::filesystem::rename(temporary, output, ec); }
-        return ec ? Result<void>::Failure({ EngineErrorCode::Io, "Failed to publish cooked output", ec.message(), output.generic_string() }) : Result<void>::Success();
+        return ec ? Result<void>::Failure({ EngineErrorCode::Io, "Failed to publish cooked output", ec.message(), MiniEngine::PathEncoding::ToUtf8(output) }) : Result<void>::Success();
     }
 
     inline Result<CookedAssetKind> Validate(const std::filesystem::path& path)
     {
         std::ifstream cooked(path, std::ios::binary);
-        if (!cooked.is_open()) return Result<CookedAssetKind>::Failure({ EngineErrorCode::NotFound, "Cooked asset not found", {}, path.generic_string() });
+        if (!cooked.is_open()) return Result<CookedAssetKind>::Failure({ EngineErrorCode::NotFound, "Cooked asset not found", {}, MiniEngine::PathEncoding::ToUtf8(path) });
         std::array<char, 8> magic{};
         std::uint32_t version = 0;
         std::uint32_t kind = 0;
@@ -118,13 +121,13 @@ namespace CookedAssetFormat
         cooked.read(reinterpret_cast<char*>(&version), sizeof(version));
         cooked.read(reinterpret_cast<char*>(&kind), sizeof(kind));
         cooked.read(reinterpret_cast<char*>(&payloadSize), sizeof(payloadSize));
-        if (!cooked.good() || magic != Magic) return Result<CookedAssetKind>::Failure({ EngineErrorCode::Parse, "Invalid cooked asset header", {}, path.generic_string() });
-        if (version > CurrentVersion) return Result<CookedAssetKind>::Failure({ EngineErrorCode::Serialization, "Cooked asset is newer than this runtime", std::to_string(version), path.generic_string() });
+        if (!cooked.good() || magic != Magic) return Result<CookedAssetKind>::Failure({ EngineErrorCode::Parse, "Invalid cooked asset header", {}, MiniEngine::PathEncoding::ToUtf8(path) });
+        if (version > CurrentVersion) return Result<CookedAssetKind>::Failure({ EngineErrorCode::Serialization, "Cooked asset is newer than this runtime", std::to_string(version), MiniEngine::PathEncoding::ToUtf8(path) });
         cooked.seekg(0, std::ios::end);
         constexpr std::uint64_t headerSize = 8 + sizeof(std::uint32_t) * 2 + sizeof(std::uint64_t);
         const std::streamoff fileSize = cooked.tellg();
         if (fileSize < 0 || static_cast<std::uint64_t>(fileSize) != headerSize + payloadSize)
-            return Result<CookedAssetKind>::Failure({ EngineErrorCode::Parse, "Cooked asset payload length mismatch", {}, path.generic_string() });
+            return Result<CookedAssetKind>::Failure({ EngineErrorCode::Parse, "Cooked asset payload length mismatch", {}, MiniEngine::PathEncoding::ToUtf8(path) });
         return Result<CookedAssetKind>::Success(static_cast<CookedAssetKind>(kind));
     }
 }

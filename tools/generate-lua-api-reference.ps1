@@ -7,7 +7,7 @@ $ErrorActionPreference = "Stop"
 
 $repo = Resolve-Path (Join-Path $PSScriptRoot "..")
 if ([string]::IsNullOrWhiteSpace($SourcePath)) {
-    $SourcePath = Join-Path $repo "Demo\Scripting\ScriptAPI.cpp"
+    $SourcePath = Join-Path $repo "Engine\Scripting\ScriptApiRegistry.cpp"
 }
 if ([string]::IsNullOrWhiteSpace($OutputPath)) {
     $OutputPath = Join-Path $repo "docs\LUA_API_REFERENCE.md"
@@ -68,13 +68,36 @@ foreach ($line in Get-Content -LiteralPath $SourcePath) {
 }
 
 if ($categories.Count -eq 0) {
+    $apiPattern = "Api\(\s*(" + $literalPattern + ")\s*,\s*(" + $literalPattern + ")\s*,\s*(" + $literalPattern + ")\s*,\s*(" + $literalPattern + ")"
+    $source = Get-Content -LiteralPath $SourcePath -Raw
+    foreach ($match in [regex]::Matches($source, $apiPattern)) {
+        $module = Convert-CppStringLiteral $match.Groups[1].Value
+        $category = $categories | Where-Object { $_.name -eq $module } | Select-Object -First 1
+        if ($null -eq $category) {
+            $category = [pscustomobject][ordered]@{
+                name = $module
+                description = "Generated from the shared MiniEngine runtime API registry."
+                functions = New-Object System.Collections.Generic.List[object]
+            }
+            $categories.Add($category)
+        }
+        $category.functions.Add([pscustomobject][ordered]@{
+            name = Convert-CppStringLiteral $match.Groups[2].Value
+            signature = Convert-CppStringLiteral $match.Groups[3].Value
+            description = Convert-CppStringLiteral $match.Groups[4].Value
+            example = ""
+        })
+    }
+}
+
+if ($categories.Count -eq 0) {
     throw "No Lua API categories were parsed from $SourcePath"
 }
 
 $lines = New-Object System.Collections.Generic.List[string]
 $lines.Add("# Lua API Reference")
 $lines.Add("")
-$lines.Add('Generated from `Demo/Scripting/ScriptAPI.cpp`. Regenerate with `tools/generate-lua-api-reference.ps1` after changing the editor-facing API registry.')
+$lines.Add('Generated from `Engine/Scripting/ScriptApiRegistry.cpp`. Regenerate with `tools/generate-lua-api-reference.ps1` after changing the shared runtime API registry.')
 $lines.Add("")
 
 foreach ($category in $categories) {

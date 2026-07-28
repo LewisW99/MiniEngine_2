@@ -1959,3 +1959,57 @@ Known boundary:
 External evidence still required before RC certification:
 
 - Run and attach the benchmark suite on identified low-end, mainstream, and high-end reference PCs. The repository intentionally does not fabricate those three hardware measurements.
+
+## Release-Candidate Phase 15 — Packaging, Installer, Updates, And Project Safety (Automated Scope Complete)
+
+- Referenced-only cooking follows the validated asset dependency closure and explicit loose-asset list.
+- Development and Shipping policy, deterministic SHA-256 package manifest, release-only DLL selection, separate build-ID symbols, isolated player, read-only package paths, and build-aware crash reports are implemented.
+- Per-user install/repair/uninstall preserves project data. Signed manifest verification, failed-update preservation, rollback, and retained-version tooling have automated smoke coverage.
+- Canonical confinement, traversal/symlink rejection, bounded package parsing, Unicode paths, and crash-report path redaction have focused tests.
+- Clean-VM launch and production signing remain external certification work.
+
+## Release-Candidate Phase 16 — Test Architecture And Production Evidence (Automated Scope Complete)
+
+- The first-party suite registry and MiniTest layer coexist with the integration harness.
+- Unit/integration coverage spans the Phase 16 subsystem matrix; deterministic render fixtures, malformed-input fuzzing, bounded stress, performance thresholds, source archive audit, licences, and SPDX SBOM tooling are present.
+- Release CI describes MSVC Debug/Release, clang-cl ASan, analysis, shaders, package, archive, licence, and SBOM lanes.
+- Real GPU goldens, reference-PC performance, eight-hour soak, 100-cycle certification, installer VM, and external beta evidence remain external.
+
+## Release-Candidate Phase 17 — Stabilisation And Sign-Off (Automated Scope Complete; Certification Blocked)
+
+- Feature-freeze policy, defect ledger, RC checklist, current candidate records, two-candidate enforcement, and sign-off reporting are implemented.
+- All local automated candidate evidence is green for build me-0.1.0-alpha-3b7621b98d48080f4a46.
+- The full gate is intentionally false while external evidence is pending. Local smoke records are not release certification.
+- The next development roadmap is MiniEngine_Post_RC_Product_Roadmap.md; feature work must not be merged into the frozen RC line before external closure.
+
+
+## Post-RC Phase 18 -- External Certification Foundation (Ready; External Work Pending)
+
+- Build-bound evidence workspaces, SHA-256 artifact validation, hardware/role/duration/cycle policy checks, and RC-gate integration are implemented.
+- The current authoritative package has a generated preflight whose result is deliberately incomplete and false while all real external missions remain pending.
+
+## Post-RC Phase 19 -- Editor Ownership Decomposition (Automated Scope Complete)
+
+- The editor lifecycle now delegates shell/layout, typed commands, explicit panel dispatch/context, universal search integration, and visual-graph state to owned translation units; the legacy panel implementation unit is capped by a checked-in exception budget.
+- Stable panel IDs support per-panel open/close plus reset/open-all/close-all behavior, and stable command IDs are shared by menus, shortcuts, and search.
+- Visual graph model implementation moved out of its public header. The older scene/prefab static serializer headers remain measured exceptions until a fixture-backed ABI extraction is safe.
+- `tools/report-editor-ownership.ps1` enforces line/direct-include budgets, while CI captures MSBuild binary logs for compile-time inspection. The existing suite split remains one `Tests.exe`.
+
+## Post-RC Phase 20 -- Universal Search And Keyboard Flow (Complete)
+
+- One ranked index covers commands, assets, live generational entities, registered components/fields, script APIs, visual nodes, settings, and documentation.
+- Exact/prefix/token/acronym/substring/keyword/context/recent/favourite/priority ranking, paged virtualized presentation, measured memory, owner release, generation rejection, cancellation, and atomic incremental publication are covered.
+- Command and visual-node popups request focus once, preserve UTF-8 buffered input, expose visible reasons, and support arrows, Enter, Tab, and Escape. Right-click and drag-off-pin flows share the service.
+- Asset/project refreshes and committed scene changes rebuild the project-owned index incrementally without exposing partial generations.
+
+## Post-RC Phase 21 -- Blueprint-Style Visual Scripting Interaction (Complete)
+
+- Graph tabs, breadcrumbs, pan/zoom, frame-all/selection, minimap, box selection, alignment, distribution, straightening, duplicate, remapped copy/paste, safe replacement/reconnection/delete, reroutes, notes, and movable/collapsible groups are implemented.
+- Typed pins distinguish execution/data flow; drag-off search filters compatible inputs, ranks nearby/entity/event/recent context, creates and autoconnects the best input, and keeps keyboard chaining active.
+- Begin Play, Tick, Fixed Tick, collision, trigger, input, scene, UI, animation, dialogue, and custom events are first-class registry nodes. `Entity.Rotate` is a real compiler/VM opcode.
+- Invalid link kinds/types, occupied inputs, duplicate pasted IDs, and stale endpoints cannot be persisted by the model. All editor output continues through the versioned compiler IR and VM.
+- Transactional graph actions, breakpoint/watch/current-node diagnostics, pulsing execution wires, error navigation, proportional visible-node layout, and a 2,000-node culling budget have focused automated coverage.
+
+Manual evidence still required:
+
+- Complete the mouse and keyboard editor missions on a real DPI-scaled desktop, including IME composition, drag feel, reduced-motion preference, and sustained interaction with a representative 2,000-node graph. Automated model tests do not fabricate those UI observations.

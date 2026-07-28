@@ -103,7 +103,7 @@ private:
 
     static const char* BuildProfileKind(const BuildProfile profile)
     {
-        return profile == BuildProfile::Release ? "Release" : "Development";
+        return profile == BuildProfile::Release ? "Shipping" : "Development";
     }
 
     static std::vector<std::string> CollectRelativeFiles(const std::filesystem::path& root, const std::filesystem::path& packageRoot)

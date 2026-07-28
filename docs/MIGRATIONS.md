@@ -215,3 +215,9 @@ Scene/prefab format remains version `2`. `componentVersions.AnimationComponent` 
 Animation version 3 adds named states, transitions, typed parameters, animation events, root-motion policy, skeletal hierarchy, per-bone tracks, and runtime palette inputs. Existing single-clip transform animation remains readable. Runtime palette matrices, transition timers, imported-resource handles, and preview state are not persisted.
 
 Phase 13 also adds optional backward-compatible fields for collider body/shape data, navigation agent dimensions/replanning, audio bus/priority/streaming, retained UI layout/focus/value state, and hierarchy parent/activation. Serialized hierarchy parents use old entity IDs and are remapped to generational handles during load. Missing or stale parents become roots with a warning; cycles are rejected.
+
+## Phase 15 Package And Crash Evidence Schemas
+
+Project buildProfile accepts optional cookReferencedOnly and explicitLooseAssets values. Older projects retain compatible defaults. Development and Shipping packages write MiniEnginePackageManifest version 1; package identity changes whenever a covered payload hash or policy field changes.
+
+Fatal reports now use MiniEngineFatalError version 3. Version 3 changes diagnostic path fields to package-relative or redacted values. Crash reports are evidence artifacts rather than project save data, so old reports remain readable and are not rewritten.

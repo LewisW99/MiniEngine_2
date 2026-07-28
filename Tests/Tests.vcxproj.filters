@@ -23,6 +23,9 @@
     </ClCompile>
     <ClCompile Include="Phase11And12Tests.cpp"><Filter>Source Files</Filter></ClCompile>
     <ClCompile Include="Phase13And14Tests.cpp"><Filter>Source Files</Filter></ClCompile>
+    <ClCompile Include="Phase15To17Tests.cpp"><Filter>Source Files</Filter></ClCompile>
+    <ClCompile Include="Phase18To20Tests.cpp"><Filter>Source Files</Filter></ClCompile>
+    <ClCompile Include="Phase22Tests.cpp"><Filter>Source Files</Filter></ClCompile>
     <ClCompile Include="TestHarness.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
@@ -36,6 +39,11 @@
     </ClInclude>
     <ClInclude Include="Phase11And12Tests.h"><Filter>Header Files</Filter></ClInclude>
     <ClInclude Include="Phase13And14Tests.h"><Filter>Header Files</Filter></ClInclude>
+    <ClInclude Include="Phase15To17Tests.h"><Filter>Header Files</Filter></ClInclude>
+    <ClInclude Include="Phase18To20Tests.h"><Filter>Header Files</Filter></ClInclude>
+    <ClInclude Include="Phase22Tests.h"><Filter>Header Files</Filter></ClInclude>
+    <ClInclude Include="MiniTest.h"><Filter>Header Files</Filter></ClInclude>
+    <ClInclude Include="Support\RenderRegression.h"><Filter>Header Files</Filter></ClInclude>
     <ClInclude Include="TestHarness.h">
       <Filter>Header Files</Filter>
     </ClInclude>

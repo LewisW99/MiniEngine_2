@@ -1,5 +1,6 @@
 #include "pch.h"
 #include "VisualGraphLanguage.h"
+#include "VisualGraphSemantics.h"
 #include "../Components/Physics/PhysicsComponent.h"
 #include "../Components/AnimationComponent.h"
 #include "../Components/NavAgentComponent.h"
@@ -46,10 +47,10 @@ namespace
         if (node.contains("event") && node["event"].is_string()) return node["event"].get<std::string>();
         const std::string type = node.value("type", "");
         static const std::unordered_map<std::string,std::string> names = {
-            {"Event.Create","OnCreate"},{"Event.Start","OnStart"},{"Event.Update","OnUpdate"},
-            {"Event.FixedUpdate","OnFixedUpdate"},{"Event.Destroy","OnDestroy"},{"Event.InputPressed","OnInputPressed"},
+            {"Event.Create","OnCreate"},{"Event.Start","OnStart"},{"Event.BeginPlay","OnStart"},{"Event.Update","OnUpdate"},{"Event.Tick","OnUpdate"},
+            {"Event.FixedUpdate","OnFixedUpdate"},{"Event.FixedTick","OnFixedUpdate"},{"Event.Destroy","OnDestroy"},{"Event.InputPressed","OnInputPressed"},{"Event.InputAction","OnInputAction"},
             {"Event.InputReleased","OnInputReleased"},{"Event.InputAxis","OnInputAxis"},{"Event.Collision","OnCollision"},
-            {"Event.Trigger","OnTrigger"},{"Event.Timer","OnTimer"},{"Event.Custom","Custom"} };
+            {"Event.Trigger","OnTrigger"},{"Event.CollisionEnter","OnCollisionEnter"},{"Event.CollisionStay","OnCollisionStay"},{"Event.CollisionExit","OnCollisionExit"},{"Event.TriggerEnter","OnTriggerEnter"},{"Event.TriggerStay","OnTriggerStay"},{"Event.TriggerExit","OnTriggerExit"},{"Event.SceneLoaded","OnSceneLoaded"},{"Event.UI","OnUIEvent"},{"Event.Animation","OnAnimationEvent"},{"Event.Dialogue","OnDialogueEvent"},{"Event.Timer","OnTimer"},{"Event.Custom","Custom"} };
         const auto found = names.find(type); return found == names.end() ? std::string{} : found->second;
     }
     json ReadValue(const VisualGraphInstance& instance, const json& input)
@@ -69,16 +70,16 @@ namespace
 const std::vector<VisualNodeDefinition>& VisualNodeRegistry::Definitions()
 {
     static const std::vector<VisualNodeDefinition> definitions = {
-        {"Event.Create","Events",false,true},{"Event.Start","Events",false,true},{"Event.Update","Events",false,true},
-        {"Event.FixedUpdate","Events",false,true},{"Event.Destroy","Events",false,true},{"Event.InputPressed","Events",false,true},
+        {"Event.Create","Events",false,true},{"Event.Start","Events",false,true},{"Event.BeginPlay","Events",false,true},{"Event.Update","Events",false,true},{"Event.Tick","Events",false,true},
+        {"Event.FixedUpdate","Events",false,true},{"Event.FixedTick","Events",false,true},{"Event.Destroy","Events",false,true},{"Event.InputPressed","Events",false,true},{"Event.InputAction","Events",false,true},
         {"Event.InputReleased","Events",false,true},{"Event.InputAxis","Events",false,true},{"Event.Collision","Events",false,true},
-        {"Event.Trigger","Events",false,true},{"Event.Timer","Events",false,true},{"Event.Custom","Events",false,true},
+        {"Event.Trigger","Events",false,true},{"Event.CollisionEnter","Events",false,true},{"Event.CollisionStay","Events",false,true},{"Event.CollisionExit","Events",false,true},{"Event.TriggerEnter","Events",false,true},{"Event.TriggerStay","Events",false,true},{"Event.TriggerExit","Events",false,true},{"Event.SceneLoaded","Events",false,true},{"Event.UI","Events",false,true},{"Event.Animation","Events",false,true},{"Event.Dialogue","Events",false,true},{"Event.Timer","Events",false,true},{"Event.Custom","Events",false,true},
         {"Flow.Branch","Flow"},{"Flow.Sequence","Flow"},{"Flow.ForRange","Flow",false,false,true},{"Flow.While","Flow",false,false,true},
         {"Flow.Delay","Flow"},{"Flow.Gate","Flow"},{"Flow.DoOnce","Flow"},{"Flow.Select","Flow"},{"Flow.Switch","Flow"},{"Flow.Reroute","Flow",true},
         {"Data.Literal","Data",true},{"Data.GetVariable","Data",true},{"Data.SetVariable","Data"},{"Math.Add","Math",true},
         {"Math.Subtract","Math",true},{"Math.Multiply","Math",true},{"Math.Divide","Math",true},{"Math.Compare","Math",true},
         {"Math.Boolean","Math",true},{"Math.Vector","Math",true},{"String.Format","Data",true},{"Random.Seeded","Math",true},
-        {"Entity.Self","World",true},{"Entity.GetTransform","World",true},{"Entity.SetTransform","World"},{"Entity.Translate","World"},
+        {"Entity.Self","World",true},{"Entity.GetTransform","World",true},{"Entity.SetTransform","World"},{"Entity.Translate","World"},{"Entity.Rotate","World"},
         {"Entity.Create","World"},{"Entity.Destroy","World"},{"Entity.AddComponent","World"},{"Entity.RemoveComponent","World"},
         {"Entity.HasComponent","World",true},{"Entity.FindByTag","World",true},{"Entity.FindByName","World",true},
         {"Physics.Query","Gameplay",true},{"Physics.Impulse","Gameplay"},{"Physics.SetVelocity","Gameplay"},
@@ -86,7 +87,7 @@ const std::vector<VisualNodeDefinition>& VisualNodeRegistry::Definitions()
         {"Scene.Load","Gameplay"},{"UI.SetProperty","Gameplay"},{"UI.Event","Gameplay"},{"Animation.Parameter","Gameplay"},
         {"Animation.Trigger","Gameplay"},{"Navigation.SetDestination","Gameplay"},{"Event.Publish","Integration"},
         {"Event.Subscribe","Integration"},{"Lua.CallApproved","Integration"},{"Debug.Log","Integration"},
-        {"Debug.Warning","Integration"},{"Debug.Error","Integration"},{"Function.Return","Functions"}
+        {"Debug.Warning","Integration"},{"Debug.Error","Integration"},{"Function.Call","Functions"},{"Function.Return","Functions"}
     };
     return definitions;
 }
@@ -131,6 +132,7 @@ CompiledVisualGraph VisualGraphCompiler::Compile(json authoring, const bool runt
 {
     CompiledVisualGraph graph; std::vector<std::string> notes; std::string migrationError;
     if(!Migrate(authoring,notes,migrationError)){AddDiagnostic(graph,"VG001",migrationError);return graph;}
+    for (std::size_t expansion = 0; expansion < 128; ++expansion) { std::string callGuid; for (const auto& node : authoring.value("nodes", json::array())) if (node.value("type", "") == "Function.Call") { callGuid = node.value("guid", ""); break; } if (callGuid.empty()) break; std::string inlineError; if (!VisualGraphRefactor::InlineCall(authoring, callGuid, inlineError)) { AddDiagnostic(graph, "VG017", "Function expansion failed: " + inlineError, callGuid); return graph; } }
     graph.graphGuid=authoring.value("guid",""); graph.kind=authoring.value("kind","EntityBehaviour")=="Function"?VisualGraphKind::Function:VisualGraphKind::EntityBehaviour; graph.contentHash=HashJson(authoring);
     if(graph.graphGuid.empty()) AddDiagnostic(graph,"VG002","Graph GUID is required");
     if(authoring.contains("dependencies")&&authoring["dependencies"].is_array()) graph.dependencies=authoring["dependencies"].get<std::vector<std::string>>();
@@ -167,6 +169,11 @@ CompiledVisualGraph VisualGraphCompiler::Compile(json authoring, const bool runt
     for(std::size_t i=0;i<nextGuids.size();++i) for(const auto& target:nextGuids[i]) { const auto found=indices.find(target); if(found==indices.end()) AddDiagnostic(graph,"VG013","Execution target is missing: "+target,graph.instructions[i].nodeGuid); else graph.instructions[i].next.push_back(static_cast<std::uint32_t>(found->second)); }
     std::set<std::uint32_t> reachable; std::vector<std::uint32_t> stack; for(const auto& [event,entry]:graph.eventEntries){(void)event;stack.push_back(entry);} while(!stack.empty()){const auto i=stack.back();stack.pop_back();if(!reachable.insert(i).second||i>=graph.instructions.size())continue;for(auto n:graph.instructions[i].next)stack.push_back(n);}
     for(std::uint32_t i=0;i<graph.instructions.size();++i) if(!reachable.contains(i)) AddDiagnostic(graph,"VG014","Unreachable node eliminated",graph.instructions[i].nodeGuid,{},VisualDiagnosticSeverity::Warning);
+    if (graph.kind == VisualGraphKind::EntityBehaviour && graph.eventEntries.empty()) AddDiagnostic(graph, "VG018", "Entity behaviour graph requires at least one lifecycle event");
+    for (const auto& instruction : graph.instructions) if (instruction.opcode == "Flow.Branch" && instruction.inputs.contains("condition") && instruction.inputs["condition"].is_boolean()) AddDiagnostic(graph, "VG019", "Branch condition is constant; one execution path is impossible", instruction.nodeGuid, "condition", VisualDiagnosticSeverity::Warning);
+    std::function<void(const json&, const std::string&)> validateVariables = [&](const json& value, const std::string& nodeGuid) { if (value.is_object()) { if (value.contains("variable") && value["variable"].is_string() && !graph.defaults.contains(value["variable"].get<std::string>())) AddDiagnostic(graph, "VG020", "Variable is used without an initial value: " + value["variable"].get<std::string>(), nodeGuid); for (const auto& [key, child] : value.items()) { (void)key; validateVariables(child, nodeGuid); } } else if (value.is_array()) for (const auto& child : value) validateVariables(child, nodeGuid); };
+    for (const auto& instruction : graph.instructions) validateVariables(instruction.inputs, instruction.nodeGuid);
+    const std::size_t declaredBudget = authoring.value("instructionBudget", static_cast<std::size_t>(10000)); if (graph.instructions.size() > declaredBudget) AddDiagnostic(graph, "VG021", "Compiled graph exceeds its declared instruction budget");
     std::vector<int> color(graph.instructions.size()); std::function<void(std::uint32_t)> visit=[&](std::uint32_t i){if(i>=color.size()||color[i]==2)return;if(color[i]==1){AddDiagnostic(graph,"VG015","Execution cycle requires an explicit bounded loop node",graph.instructions[i].nodeGuid);return;}color[i]=1;const auto* def=VisualNodeRegistry::Find(graph.instructions[i].opcode);if(def&&def->loop){if(graph.instructions[i].inputs.value("maxIterations",0)<=0)AddDiagnostic(graph,"VG016","Loop requires positive maxIterations",graph.instructions[i].nodeGuid);}else for(auto n:graph.instructions[i].next)visit(n);color[i]=2;}; for(const auto& [e,i]:graph.eventEntries){(void)e;visit(i);} return graph;
 }
 
@@ -191,7 +198,7 @@ VisualVmResult RunFrom(const CompiledVisualGraph& graph, VisualGraphInstance& in
         else if(ins.opcode=="Flow.Delay") { scheduleDefault=false; if(!ins.next.empty())instance.continuations.push_back({ins.next.front(),static_cast<float>(Number(instance,in.value("seconds",0.0)))});result.yielded=true; }
         else if(ins.opcode=="Flow.Gate"||ins.opcode=="Flow.DoOnce") { const bool open=instance.gates.contains(ins.nodeGuid)?instance.gates[ins.nodeGuid]:in.value("open",true); if(!open)scheduleDefault=false; if(ins.opcode=="Flow.DoOnce"&&open)instance.gates[ins.nodeGuid]=false; }
         else if(ins.opcode=="Flow.ForRange"||ins.opcode=="Flow.While") { const std::uint32_t maximum=static_cast<std::uint32_t>(std::max(0,in.value("maxIterations",0))); if(maximum>budget-result.executedInstructions){fail(ins,"Loop exceeds remaining instruction budget");break;} const std::uint32_t count=ins.opcode=="Flow.ForRange"?static_cast<std::uint32_t>(std::max(0,in.value("count",0))):maximum; if(ins.next.size()>0)for(std::uint32_t n=0;n<count;++n)pending.push_back(ins.next[0]); if(ins.next.size()>1)pending.push_back(ins.next[1]); scheduleDefault=false; }
-        else if(ins.opcode=="Entity.Translate"||ins.opcode=="Entity.SetTransform") { if(!entities||!components||!entities->IsAlive(entity)||!components->HasComponent<TransformComponent>(entity)){fail(ins,"Transform node requires a live entity with TransformComponent");break;} auto& t=components->GetComponent<TransformComponent>(entity); const glm::vec3 v=Vec3(instance,in.value(ins.opcode=="Entity.Translate"?"delta":"position",json::array())); if(ins.opcode=="Entity.Translate"){const float scale=in.value("deltaTime",true)?dt:1.0f;t.position.x+=v.x*scale;t.position.y+=v.y*scale;t.position.z+=v.z*scale;}else t.position={v.x,v.y,v.z}; }
+        else if(ins.opcode=="Entity.Translate"||ins.opcode=="Entity.Rotate"||ins.opcode=="Entity.SetTransform") { if(!entities||!components||!entities->IsAlive(entity)||!components->HasComponent<TransformComponent>(entity)){fail(ins,"Transform node requires a live entity with TransformComponent");break;} auto& t=components->GetComponent<TransformComponent>(entity); const std::string field=ins.opcode=="Entity.Translate"?"delta":ins.opcode=="Entity.Rotate"?"rotationDelta":"position"; const glm::vec3 v=Vec3(instance,in.value(field,in.value("vector",json::array()))); if(ins.opcode=="Entity.Translate"||ins.opcode=="Entity.Rotate"){const float scale=in.value("deltaTime",true)?dt:1.0f;auto& target=ins.opcode=="Entity.Rotate"?t.rotation:t.position;target.x+=v.x*scale;target.y+=v.y*scale;target.z+=v.z*scale;}else t.position={v.x,v.y,v.z}; }
         else if(ins.opcode=="Physics.SetVelocity"||ins.opcode=="Physics.Impulse") { if(!components||!components->HasComponent<PhysicsComponent>(entity)){fail(ins,"Physics node requires PhysicsComponent");break;} auto& p=components->GetComponent<PhysicsComponent>(entity);const auto v=Vec3(instance,in.value(ins.opcode=="Physics.Impulse"?"impulse":"velocity",json::array()));if(ins.opcode=="Physics.Impulse")p.velocity+=v/std::max(p.mass,0.001f);else p.velocity=v; }
         else if(ins.opcode=="Entity.Destroy") { EventBus::Publish({"DestroyEntityRequested",entity.id,entity.generation,"visual-graph",{}});instance.destroyed=true;scheduleDefault=false; }
         else if(ins.opcode=="Entity.Create") { if(entities){const Entity created=entities->CreateEntity();if(components&&components->IsComponentRegistered<TransformComponent>()){TransformComponent t;const auto position=Vec3(instance,in.value("position",json::array()));t.position={position.x,position.y,position.z};components->AddComponent(created,t);}instance.variables[in.value("target","createdEntity")]=json{{"id",created.id},{"generation",created.generation}};} }

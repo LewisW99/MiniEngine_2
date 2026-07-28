@@ -1,6 +1,7 @@
 #pragma once
 
 #include "../Core/EngineResult.h"
+#include "../Core/PathEncoding.h"
 #include <nlohmann/json.hpp>
 #include <algorithm>
 #include <chrono>
@@ -63,21 +64,23 @@ public:
         if (!validation) return validation;
         std::error_code ec;
         std::filesystem::create_directories(path.parent_path(), ec);
-        if (ec) return Result<void>::Failure({ EngineErrorCode::Io, "Failed to create manifest directory", ec.message(), path.generic_string() });
-        const std::filesystem::path temporary = path.string() + ".tmp";
+        if (ec) return Result<void>::Failure({ EngineErrorCode::Io, "Failed to create manifest directory", ec.message(), MiniEngine::PathEncoding::ToUtf8(path) });
+        std::filesystem::path temporary = path;
+        temporary += ".tmp";
         {
             std::ofstream file(temporary, std::ios::binary | std::ios::trunc);
-            if (!file.is_open()) return Result<void>::Failure({ EngineErrorCode::Io, "Failed to open temporary manifest", {}, temporary.generic_string() });
+            if (!file.is_open()) return Result<void>::Failure({ EngineErrorCode::Io, "Failed to open temporary manifest", {}, MiniEngine::PathEncoding::ToUtf8(temporary) });
             file << ToJson().dump(2);
             file.flush();
-            if (!file.good()) return Result<void>::Failure({ EngineErrorCode::Io, "Failed to flush temporary manifest", {}, temporary.generic_string() });
+            if (!file.good()) return Result<void>::Failure({ EngineErrorCode::Io, "Failed to flush temporary manifest", {}, MiniEngine::PathEncoding::ToUtf8(temporary) });
         }
         const Result<CookedAssetManifest> verified = Load(temporary);
         if (!verified) return Result<void>::Failure(verified.Error());
         if (std::filesystem::exists(path, ec))
         {
             const auto stamp = std::chrono::system_clock::now().time_since_epoch().count();
-            const std::filesystem::path recovery = path.parent_path() / (path.filename().string() + ".recovery." + std::to_string(stamp));
+            std::filesystem::path recovery = path;
+            recovery += ".recovery." + std::to_string(stamp);
             std::filesystem::copy_file(path, recovery, std::filesystem::copy_options::overwrite_existing, ec);
             PruneRecovery(path, 3);
         }
@@ -88,26 +91,26 @@ public:
             ec.clear();
             std::filesystem::rename(temporary, path, ec);
         }
-        return ec ? Result<void>::Failure({ EngineErrorCode::Io, "Failed to publish cooked manifest", ec.message(), path.generic_string() }) : Result<void>::Success();
+        return ec ? Result<void>::Failure({ EngineErrorCode::Io, "Failed to publish cooked manifest", ec.message(), MiniEngine::PathEncoding::ToUtf8(path) }) : Result<void>::Success();
     }
 
     [[nodiscard]] static Result<CookedAssetManifest> Load(const std::filesystem::path& path)
     {
         std::ifstream file(path, std::ios::binary);
-        if (!file.is_open()) return Result<CookedAssetManifest>::Failure({ EngineErrorCode::NotFound, "Cooked manifest not found", {}, path.generic_string() });
+        if (!file.is_open()) return Result<CookedAssetManifest>::Failure({ EngineErrorCode::NotFound, "Cooked manifest not found", {}, MiniEngine::PathEncoding::ToUtf8(path) });
         const nlohmann::json root = nlohmann::json::parse(file, nullptr, false);
         if (root.is_discarded() || !root.is_object())
-            return Result<CookedAssetManifest>::Failure({ EngineErrorCode::Parse, "Invalid cooked manifest JSON", {}, path.generic_string() });
+            return Result<CookedAssetManifest>::Failure({ EngineErrorCode::Parse, "Invalid cooked manifest JSON", {}, MiniEngine::PathEncoding::ToUtf8(path) });
 
         try
         {
             if (root.value("format", std::string{}) != "MiniEngineCookedAssetManifest")
-                return Result<CookedAssetManifest>::Failure({ EngineErrorCode::Parse, "Invalid cooked manifest format", {}, path.generic_string() });
+                return Result<CookedAssetManifest>::Failure({ EngineErrorCode::Parse, "Invalid cooked manifest format", {}, MiniEngine::PathEncoding::ToUtf8(path) });
             if (root.value("version", 0) > CurrentVersion)
-                return Result<CookedAssetManifest>::Failure({ EngineErrorCode::Serialization, "Cooked manifest is newer than this runtime", {}, path.generic_string() });
+                return Result<CookedAssetManifest>::Failure({ EngineErrorCode::Serialization, "Cooked manifest is newer than this runtime", {}, MiniEngine::PathEncoding::ToUtf8(path) });
             const auto assetsValue = root.find("assets");
             if (assetsValue == root.end() || !assetsValue->is_array())
-                return Result<CookedAssetManifest>::Failure({ EngineErrorCode::Parse, "Cooked manifest assets must be an array", {}, path.generic_string() });
+                return Result<CookedAssetManifest>::Failure({ EngineErrorCode::Parse, "Cooked manifest assets must be an array", {}, MiniEngine::PathEncoding::ToUtf8(path) });
 
             CookedAssetManifest manifest;
             manifest.platform = root.value("platform", "windows-x64");
@@ -115,7 +118,7 @@ public:
             for (const auto& value : *assetsValue)
             {
                 if (!value.is_object())
-                    return Result<CookedAssetManifest>::Failure({ EngineErrorCode::Parse, "Cooked asset record must be an object", {}, path.generic_string() });
+                    return Result<CookedAssetManifest>::Failure({ EngineErrorCode::Parse, "Cooked asset record must be an object", {}, MiniEngine::PathEncoding::ToUtf8(path) });
                 CookedAssetRecord record;
                 record.guid = value.value("guid", ""); record.type = value.value("type", "Unknown");
                 record.sourcePath = value.value("sourcePath", ""); record.sourceHash = value.value("sourceHash", "");
@@ -131,7 +134,7 @@ public:
         }
         catch (const nlohmann::json::exception& error)
         {
-            return Result<CookedAssetManifest>::Failure({ EngineErrorCode::Parse, "Invalid cooked manifest field", error.what(), path.generic_string() });
+            return Result<CookedAssetManifest>::Failure({ EngineErrorCode::Parse, "Invalid cooked manifest field", error.what(), MiniEngine::PathEncoding::ToUtf8(path) });
         }
     }
 
@@ -144,7 +147,7 @@ public:
         const auto relative = candidate.lexically_relative(root);
         const auto first = relative.begin();
         if (it->outputPath.empty() || relative.empty() || relative.is_absolute() ||
-            (first != relative.end() && *first == std::filesystem::path(".."))) return Result<std::filesystem::path>::Failure({ EngineErrorCode::Asset, "Cooked path escapes package root", guid, candidate.generic_string() });
+            (first != relative.end() && *first == std::filesystem::path(".."))) return Result<std::filesystem::path>::Failure({ EngineErrorCode::Asset, "Cooked path escapes package root", guid, MiniEngine::PathEncoding::ToUtf8(candidate) });
         return Result<std::filesystem::path>::Success(candidate);
     }
 

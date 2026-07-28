@@ -1,0 +1,8 @@
+P3
+# Deterministic CPU reference fixture; not GPU certification evidence.
+4 4
+255
+12 12 18  12 12 18  92 48 52  92 48 52
+12 12 18  12 12 18  92 48 52  92 48 52
+48 92 52  48 92 52  184 174 96  184 174 96
+48 92 52  48 92 52  184 174 96  184 174 96

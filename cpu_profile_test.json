@@ -1,6 +1,6 @@
 {
   "traceEvents": [
-    {"name":"ProfilerFoundationTest","ph":"X","pid":1,"tid":5334138707047002149,"ts":14990031820,"dur":0},
+    {"name":"ProfilerFoundationTest","ph":"X","pid":1,"tid":13939344272738467638,"ts":21784628815,"dur":0},
     {"name":"entities","ph":"C","pid":1,"ts":0,"args":{"value":42}}
   ]
 }

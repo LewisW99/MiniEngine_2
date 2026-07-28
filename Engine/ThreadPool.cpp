@@ -45,7 +45,10 @@ ThreadPool::ThreadPool(size_t threadCount)
 
 ThreadPool::~ThreadPool()
 {
-    m_Stop = true;
+    {
+        std::scoped_lock lock(m_QueueMutex);
+        m_Stop.store(true, std::memory_order_release);
+    }
     m_Condition.notify_all();
 
     for (auto& thread : m_Workers)

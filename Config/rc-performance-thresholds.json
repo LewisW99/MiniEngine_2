@@ -1,0 +1,44 @@
+{
+  "format": "MiniEnginePerformanceThresholds",
+  "version": 1,
+  "units": {
+    "time": "milliseconds",
+    "memory": "bytes"
+  },
+  "potato": {
+    "startupMilliseconds": 6000,
+    "projectLoadMilliseconds": 4000,
+    "packageBuildMilliseconds": 120000,
+    "assetImportMilliseconds": 30000,
+    "cpuFrameMilliseconds": 33.333,
+    "gpuFrameMilliseconds": 33.333,
+    "maximumHitchMilliseconds": 150,
+    "memoryHighWaterBytes": 2147483648,
+    "drawCalls": 1500,
+    "resourceCount": 50000
+  },
+  "balanced": {
+    "startupMilliseconds": 4000,
+    "projectLoadMilliseconds": 2500,
+    "packageBuildMilliseconds": 90000,
+    "assetImportMilliseconds": 20000,
+    "cpuFrameMilliseconds": 16.667,
+    "gpuFrameMilliseconds": 16.667,
+    "maximumHitchMilliseconds": 100,
+    "memoryHighWaterBytes": 3221225472,
+    "drawCalls": 3000,
+    "resourceCount": 100000
+  },
+  "high": {
+    "startupMilliseconds": 4000,
+    "projectLoadMilliseconds": 2500,
+    "packageBuildMilliseconds": 90000,
+    "assetImportMilliseconds": 20000,
+    "cpuFrameMilliseconds": 16.667,
+    "gpuFrameMilliseconds": 16.667,
+    "maximumHitchMilliseconds": 100,
+    "memoryHighWaterBytes": 4294967296,
+    "drawCalls": 5000,
+    "resourceCount": 150000
+  }
+}

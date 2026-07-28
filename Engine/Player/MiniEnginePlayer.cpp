@@ -1,5 +1,6 @@
 #include "../Assets/CookedAssetFormat.h"
 #include "../Assets/CookedAssetManifest.h"
+#include "../Packaging/PackageManifest.h"
 #include <Windows.h>
 #include <filesystem>
 #include <iostream>
@@ -20,6 +21,15 @@ namespace
 int main(int argc, char** argv)
 {
     std::filesystem::path cookedRoot = ExecutableDirectory() / "Cooked";
+    const std::filesystem::path packageRoot = ExecutableDirectory();
+    if (std::filesystem::exists(packageRoot / "Config" / "package_manifest.json"))
+    {
+        const Result<PackageManifest> package = PackageManifest::Load(packageRoot / "Config" / "package_manifest.json");
+        if (!package) { std::cerr << "[Player] " << package.Error().message << "\n"; return 6; }
+        const Result<void> integrity = package.Value().Validate(packageRoot, true);
+        if (!integrity) { std::cerr << "[Player] " << integrity.Error().message << ": " << integrity.Error().context << "\n"; return 7; }
+        std::cout << "[Player] Verified package " << package.Value().buildId << "\n";
+    }
     if (argc == 3 && std::string(argv[1]) == "--cooked") cookedRoot = argv[2];
     else if (argc != 1)
     {

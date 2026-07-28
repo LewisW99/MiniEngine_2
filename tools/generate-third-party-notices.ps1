@@ -11,7 +11,7 @@ $output = Join-Path $repo $OutputPath
 $lines = @(
     "# Third-Party Notices",
     "",
-    "Generated from `vcpkg.json` by `tools/generate-third-party-notices.ps1`.",
+    'Generated from `vcpkg.json` by `tools/generate-third-party-notices.ps1`.',
     "The vcpkg builtin baseline pins the registry revision used to resolve these ports.",
     "",
     "## vcpkg dependencies",
@@ -19,16 +19,16 @@ $lines = @(
 )
 
 foreach ($dependency in $manifest.dependencies | Sort-Object) {
-    $lines += "- `$dependency` — see the installed port's `share/$dependency/copyright` file for the authoritative license text."
+    $lines += ('- `{0}` — see the installed port''s `share/{0}/copyright` file for the authoritative license text.' -f $dependency)
 }
 
 $lines += @(
     "",
     "## Vendored dependencies",
     "",
-    "- Lua — `Engine/ThirdParty/lua`; license text is distributed with the Lua source.",
-    "- Dear ImGui docking branch — `External/imgui-docking`; license text is distributed with that source tree.",
-    "- ImGuizmo — `Engine/ImGuizmo.*`; license text is distributed with the source/header provenance.",
+    '- Lua — `Engine/ThirdParty/lua`; license text is distributed with the Lua source.',
+    '- Dear ImGui docking branch — `External/imgui-docking`; license text is distributed with that source tree.',
+    '- ImGuizmo — `Engine/ImGuizmo.*`; license text is distributed with the source/header provenance.',
     "",
     "## Update policy",
     "",

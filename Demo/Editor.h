@@ -15,7 +15,12 @@
 #include "../Engine/Editor/Design/EditorLayout.h"
 #include "../Engine/Editor/Design/EditorTheme.h"
 #include "../Engine/Editor/Design/EditorWorkspace.h"
+#include "../Engine/Editor/Commands/EditorCommandRegistry.h"
+#include "../Engine/Editor/Search/EditorSearch.h"
+#include "../Engine/Editor/Search/EditorSearchBuildQueue.h"
+#include "../Engine/Editor/Workspace/EditorPanelRegistry.h"
 #include "../Engine/Editor/Design/VisualGraphEditorModel.h"
+#include "../Engine/Scripting/VisualGraphSemantics.h"
 #include "MachineTuning.h"
 #include "PrototypeBuilder.h"
 #include <chrono>
@@ -102,6 +107,7 @@ struct LightingBakeUiState
 };
 
 class InputSystem;
+struct EditorPanelContext;
 
 //Manages docking and ECU panels
 class Editor
@@ -154,6 +160,12 @@ private:
     void DrawStatusBar();
     void ApplyLayoutPreset(EditorLayoutPreset preset);
     void RefreshProjectEditorPreferences();
+    void InitializeEditorCommands();
+    void RefreshUniversalSearchIndex();
+    bool ExecuteUniversalSearchResult(const std::string& id);
+    void InitializeEditorPanels();
+    EditorPanelContext BuildPanelContext();
+    void DrawOwnedPanels(const EditorPanelContext& context);
     void DrawCreateScriptPopup();
     void DrawConsoleWindow();
     void DrawScriptErrorsPanel();
@@ -252,7 +264,30 @@ private:
         ImVec2 contextGraphPosition{};
         nlohmann::json clipboard;
         char search[128]{};
-        char noteText[160] = "Comment";
+        char noteTitle[96] = "Comment";
+        char noteText[512] = "";
+        char generatedLuaPath[260] = "Assets/Scripts/GeneratedVisual.lua";
+        char renameOld[128]{};
+        char renameNew[128]{};
+        char extractName[128] = "NewFunction";
+        VisualLuaTranslation luaPreview;
+        VisualGraphRenamePreview renamePreview;
+        int renameKind = 1;
+        int sourceMapLine = 1;
+        bool showLuaPreview = false;
+        bool renamePreviewReady = false;
+        bool generatedAssetWritten = false;
+        float noteColor[4] = { 0.18f, 0.25f, 0.38f, 0.35f };
+        std::vector<std::string> openTabs;
+        std::vector<std::string> breadcrumbs;
+        std::vector<std::string> recentNodeTypes;
+        ImVec2 selectionBoxStart{};
+        ImVec2 selectionBoxEnd{};
+        bool selectionBoxActive = false;
+        bool frameAllRequested = false;
+        bool frameSelectionRequested = false;
+        bool showMinimap = true;
+        bool showSearchDetails = false;
         bool loaded = false;
         bool requestFocus = false;
         bool openCreatePopup = false;
@@ -314,6 +349,16 @@ private:
     std::string editorLayoutIniPath;
     char hierarchySearch[128] = "";
     char commandSearch[128] = "";
+    MiniEngine::EditorCommandRegistry commandRegistry;
+    MiniEngine::EditorPanelRegistry panelRegistry;
+    MiniEngine::EditorSearchIndex commandSearchIndex;
+    MiniEngine::EditorSearchBuildQueue universalSearchBuildQueue;
+    std::uint64_t universalSearchGeneration = 1;
+    MiniEngine::EditorSearchSession commandSearchSession;
+    MiniEngine::EditorSearchIndex entitySearchIndex;
+    MiniEngine::EditorSearchSession entitySearchSession;
+    MiniEngine::EditorSearchIndex visualNodeSearchIndex;
+    MiniEngine::EditorSearchSession visualNodeSearchSession;
     int assetTypeFilter = 0;
     bool assetListView = false;
 

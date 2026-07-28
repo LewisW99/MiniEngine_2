@@ -16,6 +16,7 @@ namespace PrototypeBuilder
         std::uintmax_t dynamicLibraryBytes = 0;
         int copiedDllCount = 0;
         int skippedDebugDllCount = 0;
+        std::string buildId;
     };
 
     bool Build(const std::filesystem::path& projectFile, std::string* errorOut = nullptr);

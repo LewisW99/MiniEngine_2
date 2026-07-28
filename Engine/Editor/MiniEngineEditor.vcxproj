@@ -33,6 +33,11 @@
     <ClCompile Include="..\AssetDatabase\AssetDatabase.cpp" />
     <ClCompile Include="Design\EditorTheme.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
     <ClCompile Include="Design\EditorLayout.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
+    <ClCompile Include="Design\VisualGraphEditorModel.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
+    <ClCompile Include="Commands\EditorCommandRegistry.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
+    <ClCompile Include="Search\EditorSearch.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
+    <ClCompile Include="Search\EditorSearchBuildQueue.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
+    <ClCompile Include="Workspace\EditorPanelRegistry.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
     <ClCompile Include="..\ProfilerOverlay.cpp" />
     <ClCompile Include="..\ImGuizmo.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader><WarningLevel>Level3</WarningLevel></ClCompile>
     <ClCompile Include="$(MiniEngineImGuiRoot)\imgui.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
@@ -47,6 +52,10 @@
     <ClInclude Include="Design\EditorLayout.h" />
     <ClInclude Include="Design\EditorWorkspace.h" />
     <ClInclude Include="Design\VisualGraphEditorModel.h" />
+    <ClInclude Include="Commands\EditorCommandRegistry.h" />
+    <ClInclude Include="Search\EditorSearch.h" />
+    <ClInclude Include="Search\EditorSearchBuildQueue.h" />
+    <ClInclude Include="Workspace\EditorPanelRegistry.h" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\Engine.vcxproj"><Project>{554DCF1E-B61A-457D-87D0-C6D9BE09AA85}</Project><SetConfiguration>Configuration=$(Configuration)</SetConfiguration><SetPlatform>Platform=$(Platform)</SetPlatform></ProjectReference>

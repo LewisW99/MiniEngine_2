@@ -137,6 +137,9 @@
     <ClCompile Include="Phase7And8Tests.cpp" />
     <ClCompile Include="Phase11And12Tests.cpp" />
     <ClCompile Include="Phase13And14Tests.cpp" />
+    <ClCompile Include="Phase15To17Tests.cpp" />
+    <ClCompile Include="Phase18To20Tests.cpp" />
+    <ClCompile Include="Phase22Tests.cpp" />
     <ClCompile Include="TestHarness.cpp" />
   </ItemGroup>
   <ItemGroup>
@@ -152,6 +155,11 @@
     <ClInclude Include="Phase7And8Tests.h" />
     <ClInclude Include="Phase11And12Tests.h" />
     <ClInclude Include="Phase13And14Tests.h" />
+    <ClInclude Include="Phase15To17Tests.h" />
+    <ClInclude Include="Phase18To20Tests.h" />
+    <ClInclude Include="Phase22Tests.h" />
+    <ClInclude Include="MiniTest.h" />
+    <ClInclude Include="Support\RenderRegression.h" />
     <ClInclude Include="TestHarness.h" />
   </ItemGroup>
   <ItemGroup>

@@ -1,4 +1,5 @@
 #include "../../Assets/CookedAssetManifest.h"
+#include "../../Core/PathEncoding.h"
 #include "../../Assets/CookedAssetFormat.h"
 #include "../../Scripting/VisualScriptRuntime.h"
 #include "../../Rendering/PostProcessPipeline.h"
@@ -82,7 +83,8 @@ namespace
     {
         std::error_code ec;
         std::filesystem::create_directories(path.parent_path(), ec);
-        const std::filesystem::path temporary = path.string() + ".tmp";
+        std::filesystem::path temporary = path;
+        temporary += ".tmp";
         std::ofstream file(temporary, std::ios::trunc);
         file << value.dump(2);
         file.flush();
@@ -101,13 +103,13 @@ namespace
         std::filesystem::create_directories(quarantine.parent_path(), ec);
         ec.clear();
         std::filesystem::copy_file(source, quarantine, std::filesystem::copy_options::overwrite_existing, ec);
-        errors.push_back({ {"source", source.generic_string()}, {"reason", reason}, {"quarantine", quarantine.generic_string()} });
+        errors.push_back({ {"source", MiniEngine::PathEncoding::ToUtf8(source)}, {"reason", reason}, {"quarantine", MiniEngine::PathEncoding::ToUtf8(quarantine)} });
     }
 }
 
-int main(int argc, char** argv)
+int wmain(int argc, wchar_t** argv)
 {
-    if (argc != 3 || std::string(argv[1]) != "--request")
+    if (argc != 3 || std::wstring(argv[1]) != L"--request")
     {
         std::cerr << "Usage: MiniAssetWorker --request <request.json>\n";
         return 2;
@@ -117,11 +119,11 @@ int main(int argc, char** argv)
     std::ifstream requestFile(requestPath);
     const nlohmann::json request = nlohmann::json::parse(requestFile, nullptr, false);
     if (request.is_discarded() || !request.is_object()) { std::cerr << "Malformed worker request\n"; return 3; }
-    const std::filesystem::path sourceRoot = request.value("sourceRoot", "");
-    const std::filesystem::path outputRoot = request.value("outputRoot", "");
-    const std::filesystem::path responsePath = request.value("responsePath", (outputRoot / "worker_response.json").generic_string());
-    const std::filesystem::path progressPath = request.value("progressPath", (outputRoot / "worker_progress.json").generic_string());
-    const std::filesystem::path cancelPath = request.value("cancelPath", "");
+    const std::filesystem::path sourceRoot = MiniEngine::PathEncoding::FromUtf8(request.value("sourceRoot", ""));
+    const std::filesystem::path outputRoot = MiniEngine::PathEncoding::FromUtf8(request.value("outputRoot", ""));
+    const std::filesystem::path responsePath = MiniEngine::PathEncoding::FromUtf8(request.value("responsePath", MiniEngine::PathEncoding::ToUtf8(outputRoot / "worker_response.json")));
+    const std::filesystem::path progressPath = MiniEngine::PathEncoding::FromUtf8(request.value("progressPath", MiniEngine::PathEncoding::ToUtf8(outputRoot / "worker_progress.json")));
+    const std::filesystem::path cancelPath = MiniEngine::PathEncoding::FromUtf8(request.value("cancelPath", ""));
     const std::uint64_t timeoutMs = request.value("timeoutMs", 120000ull);
     const auto started = std::chrono::steady_clock::now();
 
@@ -136,7 +138,7 @@ int main(int argc, char** argv)
         std::vector<std::filesystem::path> sourceFiles;
         for (const auto& entry : std::filesystem::recursive_directory_iterator(sourceRoot))
         {
-            const std::string name = entry.path().filename().string();
+            const std::string name = MiniEngine::PathEncoding::ToUtf8(entry.path().filename());
             if (entry.is_regular_file() && entry.path().extension() != ".meta" &&
                 name != ".gitkeep" && name != ".DS_Store" && name != "Thumbs.db")
                 sourceFiles.push_back(entry.path());
@@ -164,7 +166,8 @@ int main(int argc, char** argv)
                 return 4;
             }
 
-            const std::filesystem::path metadataPath = source.string() + ".meta";
+            std::filesystem::path metadataPath = source;
+            metadataPath += ".meta";
             std::ifstream metadataFile(metadataPath);
             const nlohmann::json metadata = nlohmann::json::parse(metadataFile, nullptr, false);
             const bool dependencyShapeValid = [&]() {
@@ -183,14 +186,14 @@ int main(int argc, char** argv)
                 Quarantine(sourceRoot, outputRoot, source, "Missing or malformed metadata/GUID", errors);
                 ++completed;
                 WriteJson(progressPath, { {"format","MiniAssetWorkerProgress"}, {"version",1}, {"state","quarantined"},
-                    {"completed",completed}, {"total",sourceFiles.size()}, {"source",source.generic_string()} });
+                    {"completed",completed}, {"total",sourceFiles.size()}, {"source",MiniEngine::PathEncoding::ToUtf8(source)} });
                 continue;
             }
 
             CookedAssetRecord record;
             record.guid = metadata.value("guid", "");
             record.type = metadata.value("type", "Unknown");
-            record.sourcePath = std::filesystem::relative(source, sourceRoot).generic_string();
+            record.sourcePath = MiniEngine::PathEncoding::ToUtf8(std::filesystem::relative(source, sourceRoot));
             record.sourceHash = HashFile(source);
             record.settingsHash = metadata.value("settingsHash", HashText(metadata.value("importSettings", nlohmann::json::object()).dump()));
             if (source.extension() == ".lua")
@@ -208,7 +211,7 @@ int main(int argc, char** argv)
             record.dependencies = metadata.value("dependencies", std::vector<std::string>{});
             std::sort(record.dependencies.begin(), record.dependencies.end());
             const std::filesystem::path output = outputRoot / "Data" / (record.guid + ".cooked");
-            record.outputPath = std::filesystem::relative(output, outputRoot).generic_string();
+            record.outputPath = MiniEngine::PathEncoding::ToUtf8(std::filesystem::relative(output, outputRoot));
 
             const auto cached = previousByGuid.find(record.guid);
             if (cached != previousByGuid.end() && cached->second.sourceHash == record.sourceHash &&
@@ -221,7 +224,7 @@ int main(int argc, char** argv)
                 ++cacheHits;
                 ++completed;
                 WriteJson(progressPath, { {"format","MiniAssetWorkerProgress"}, {"version",1}, {"state","cached"},
-                    {"completed",completed}, {"total",sourceFiles.size()}, {"source",source.generic_string()} });
+                    {"completed",completed}, {"total",sourceFiles.size()}, {"source",MiniEngine::PathEncoding::ToUtf8(source)} });
                 continue;
             }
 
@@ -229,9 +232,9 @@ int main(int argc, char** argv)
             if (record.type == "VisualGraph" || source.extension() == ".visualgraph")
             {
                 std::string compileError;
-                if (!VisualScriptRuntime::CompileToCooked(source.generic_string(), output,
+                if (!VisualScriptRuntime::CompileToCooked(MiniEngine::PathEncoding::ToUtf8(source), output,
                     metadata.value("stripDebugSourceMap", false), compileError))
-                    cooked = Result<void>::Failure({ EngineErrorCode::Asset, compileError, record.guid, source.generic_string() });
+                    cooked = Result<void>::Failure({ EngineErrorCode::Asset, compileError, record.guid, MiniEngine::PathEncoding::ToUtf8(source) });
             }
             else if (source.extension() == ".cube" || record.type == "LUT")
             {
@@ -256,7 +259,7 @@ int main(int argc, char** argv)
                 std::string compileError;
                 const bool stripSymbols = metadata.value("stripDebugSymbols", false);
                 if (!CompileLuaAsset(source, record.sourcePath, stripSymbols, bytecode, compileError))
-                    cooked = Result<void>::Failure({ EngineErrorCode::Asset, compileError, record.guid, source.generic_string() });
+                    cooked = Result<void>::Failure({ EngineErrorCode::Asset, compileError, record.guid, MiniEngine::PathEncoding::ToUtf8(source) });
                 else
                     cooked = CookedAssetFormat::WritePayload(bytecode, output, CookedAssetKind::LuaBytecode);
             }
@@ -274,7 +277,7 @@ int main(int argc, char** argv)
             manifest.assets.push_back(std::move(record));
             ++completed;
             WriteJson(progressPath, { {"format","MiniAssetWorkerProgress"}, {"version",1}, {"state","cooked"},
-                {"completed",completed}, {"total",sourceFiles.size()}, {"source",source.generic_string()} });
+                {"completed",completed}, {"total",sourceFiles.size()}, {"source",MiniEngine::PathEncoding::ToUtf8(source)} });
         }
 
         const auto saved = manifest.SaveAtomic(outputRoot / "cooked_assets.json");
