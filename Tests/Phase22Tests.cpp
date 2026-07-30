@@ -102,17 +102,24 @@ bool RunPhase22VisualGraphSemanticsTests()
         model.Select("two", true);
         std::string callGuid;
         std::string error;
-        MiniRequire(model.ExtractSelectionToFunction("LogPair", callGuid, error),
-            "selection extraction failed");
+        bool extracted = false;
+        try { extracted = model.ExtractSelectionToFunction("LogPair", callGuid, error); }
+        catch (const std::exception& exception) { throw std::runtime_error(std::string("extract: ") + exception.what()); }
+        MiniRequire(extracted, "selection extraction failed");
         MiniRequire(model.Document()["functions"][0]["inputs"].size() == 1 &&
             model.Document()["functions"][0]["outputs"].size() == 1,
             "typed extract boundary was not recorded");
-        MiniRequire(model.InlineFunctionCall(callGuid, error), "function inline failed");
+        bool inlined = false;
+        try { inlined = model.InlineFunctionCall(callGuid, error); }
+        catch (const std::exception& exception) { throw std::runtime_error(std::string("inline: ") + exception.what()); }
+        if (!inlined) throw std::runtime_error("function inline failed: " + error);
         MiniRequire(model.FindNode(callGuid) == nullptr, "call node survived inline");
         MiniRequire(model.FindNode(callGuid + "-inline-one") != nullptr &&
             model.FindNode(callGuid + "-inline-two") != nullptr,
             "inline IDs were not deterministically remapped");
-        const auto compiled = VisualGraphCompiler::Compile(model.Document(), true);
+        CompiledVisualGraph compiled;
+        try { compiled = VisualGraphCompiler::Compile(model.Document(), true); }
+        catch (const std::exception& exception) { throw std::runtime_error(std::string("compile: ") + exception.what()); }
         MiniRequire(!HasDiagnostic(compiled, "VG009"), "refactored graph has an unknown node");
         MiniRequire(model.UndoDepth() == 2, "extract and inline were not one transaction each");
     });

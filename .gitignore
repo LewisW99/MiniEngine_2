@@ -30,6 +30,7 @@ PackagedBuild/
 !Build/
 !Build/*.props
 Build/Intermediate/
+Build/windows-msvc-*/
 Build/Reports/
 Build/ExternalEvidence/
 

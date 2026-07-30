@@ -1,0 +1,60 @@
+{
+    "format":  "MiniEngineProjectTemplate",
+    "version":  1,
+    "id":  "runtime-ui",
+    "name":  "Runtime UI",
+    "templateVersion":  1,
+    "description":  "A keyboard/controller-friendly menu and HUD callback flow.",
+    "summary":  "A small runtime user-interface starter.",
+    "category":  "UI",
+    "difficulty":  "Beginner",
+    "estimatedMinutes":  20,
+    "accentColor":  "#55c4b6",
+    "tags":  [
+                 "runtime-ui",
+                 "menu",
+                 "controller"
+             ],
+    "projectKind":  "3D",
+    "scene":  "Scenes/Main.scene",
+    "docs":  [
+                 "docs/RUNTIME_GAMEPLAY_SYSTEMS.md",
+                 "docs/SCRIPTING_API.md"
+             ],
+    "starterScripts":  [
+                           "../Lua/RuntimeUIPrompt.lua"
+                       ],
+    "tutorials":  [
+                      {
+                          "commandId":  "project.media-ui"
+                      },
+                      {
+                          "commandId":  "play.toggle"
+                      },
+                      {
+                          "commandId":  "project.release-manager"
+                      }
+                  ],
+    "reactiveStatus":  {
+                           "tool":  "tools/write-onboarding-status.ps1",
+                           "stateFile":  "Config/onboarding.json",
+                           "reportFile":  "Build/Reports/onboarding-status.json"
+                       },
+    "onboarding":  {
+                       "enabledByDefault":  true,
+                       "canBeDisabled":  true,
+                       "style":  "compact-overlay",
+                       "checklist":  [
+                                         {
+                                             "id":  "ui_asset",
+                                             "title":  "Inspect starter runtime UI",
+                                             "howTo":  "Open Audio, Dialogue \u0026 Runtime UI and inspect starter callbacks.",
+                                             "targetPath":  "Assets/Scripts/RuntimeUIStarter.lua",
+                                             "successSignal":  "The UI callbacks open without script diagnostics.",
+                                             "docs":  "docs/RUNTIME_GAMEPLAY_SYSTEMS.md",
+                                             "troubleshooting":  "docs/TROUBLESHOOTING_SCRIPT_ERRORS.md",
+                                             "commandId":  "project.media-ui"
+                                         }
+                                     ]
+                   }
+}

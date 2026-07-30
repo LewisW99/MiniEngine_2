@@ -1,71 +1,82 @@
 {
-  "format": "MiniEngineProjectTemplate",
-  "version": 1,
-  "id": "lua-gameplay",
-  "name": "Lua Gameplay",
-  "templateVersion": 2,
-  "description": "A small gameplay-oriented template that starts from reusable Lua player, trigger, UI, and save/load scripts.",
-  "summary": "A script-first starter for gameplay experiments.",
-  "category": "Gameplay",
-  "difficulty": "Beginner",
-  "estimatedMinutes": 25,
-  "accentColor": "#48c7a5",
-  "tags": [
-    "lua",
-    "gameplay",
-    "scripts"
-  ],
-  "projectKind": "3D",
-  "scene": "Scenes/Main.scene",
-  "tutorial": "docs/FIRST_GAME_TUTORIAL.md",
-  "docs": [
-    "docs/TUTORIAL_LUA_INTERACTABLE.md",
-    "docs/LUA_API_REFERENCE.md",
-    "docs/REACTIVE_ONBOARDING.md"
-  ],
-  "starterScripts": [
-    "../Lua/PlayerController.lua",
-    "../Lua/TriggerInteractable.lua",
-    "../Lua/RuntimeUIPrompt.lua",
-    "../Lua/SaveLoadPoint.lua"
-  ],
-  "reactiveStatus": {
-    "tool": "tools/write-onboarding-status.ps1",
-    "stateFile": "Config/onboarding.json",
-    "reportFile": "Build/Reports/onboarding-status.json"
-  },
-  "onboarding": {
-    "enabledByDefault": true,
-    "canBeDisabled": true,
-    "style": "compact-overlay",
-    "checklist": [
-      {
-        "id": "attach_player_script",
-        "title": "Attach PlayerController.lua",
-        "howTo": "Add a ScriptComponent to the player entity and assign Assets/Scripts/PlayerController.lua.",
-        "targetPath": "Assets/Scripts/PlayerController.lua",
-        "successSignal": "PlayerController.lua exists under Assets/Scripts.",
-        "docs": "docs/TUTORIAL_LUA_INTERACTABLE.md",
-        "troubleshooting": "docs/TROUBLESHOOTING_MISSING_SCRIPTS.md"
-      },
-      {
-        "id": "attach_interactable_script",
-        "title": "Attach TriggerInteractable.lua",
-        "howTo": "Assign the trigger/interactable script to an entity with a trigger collider.",
-        "targetPath": "Assets/Scripts/TriggerInteractable.lua",
-        "successSignal": "TriggerInteractable.lua exists under Assets/Scripts.",
-        "docs": "docs/TUTORIAL_LUA_INTERACTABLE.md",
-        "troubleshooting": "docs/TROUBLESHOOTING_SCRIPT_ERRORS.md"
-      },
-      {
-        "id": "test_save_loop",
-        "title": "Test save/load",
-        "howTo": "Interact in play mode, stop, play again, and confirm the saved count loads.",
-        "targetPath": "Assets/Scripts/SaveLoadPoint.lua",
-        "successSignal": "SaveLoadPoint.lua exists and can write slot data in play mode.",
-        "docs": "docs/FIRST_GAME_TUTORIAL.md",
-        "troubleshooting": "docs/TROUBLESHOOTING_SCRIPT_ERRORS.md"
-      }
-    ]
-  }
+    "format":  "MiniEngineProjectTemplate",
+    "version":  1,
+    "id":  "lua-gameplay",
+    "name":  "Lua Gameplay",
+    "templateVersion":  2,
+    "description":  "A small gameplay-oriented template that starts from reusable Lua player, trigger, UI, and save/load scripts.",
+    "summary":  "A script-first starter for gameplay experiments.",
+    "category":  "Gameplay",
+    "difficulty":  "Beginner",
+    "estimatedMinutes":  25,
+    "accentColor":  "#48c7a5",
+    "tags":  [
+                 "lua",
+                 "gameplay",
+                 "scripts"
+             ],
+    "projectKind":  "3D",
+    "scene":  "Scenes/Main.scene",
+    "tutorial":  "docs/FIRST_GAME_TUTORIAL.md",
+    "docs":  [
+                 "docs/TUTORIAL_LUA_INTERACTABLE.md",
+                 "docs/LUA_API_REFERENCE.md",
+                 "docs/REACTIVE_ONBOARDING.md"
+             ],
+    "starterScripts":  [
+                           "../Lua/PlayerController.lua",
+                           "../Lua/TriggerInteractable.lua",
+                           "../Lua/RuntimeUIPrompt.lua",
+                           "../Lua/SaveLoadPoint.lua"
+                       ],
+    "reactiveStatus":  {
+                           "tool":  "tools/write-onboarding-status.ps1",
+                           "stateFile":  "Config/onboarding.json",
+                           "reportFile":  "Build/Reports/onboarding-status.json"
+                       },
+    "onboarding":  {
+                       "enabledByDefault":  true,
+                       "canBeDisabled":  true,
+                       "style":  "compact-overlay",
+                       "checklist":  [
+                                         {
+                                             "id":  "attach_player_script",
+                                             "title":  "Attach PlayerController.lua",
+                                             "howTo":  "Add a ScriptComponent to the player entity and assign Assets/Scripts/PlayerController.lua.",
+                                             "targetPath":  "Assets/Scripts/PlayerController.lua",
+                                             "successSignal":  "PlayerController.lua exists under Assets/Scripts.",
+                                             "docs":  "docs/TUTORIAL_LUA_INTERACTABLE.md",
+                                             "troubleshooting":  "docs/TROUBLESHOOTING_MISSING_SCRIPTS.md",
+                                             "commandId":  "script.new-lua"
+                                         },
+                                         {
+                                             "id":  "attach_interactable_script",
+                                             "title":  "Attach TriggerInteractable.lua",
+                                             "howTo":  "Assign the trigger/interactable script to an entity with a trigger collider.",
+                                             "targetPath":  "Assets/Scripts/TriggerInteractable.lua",
+                                             "successSignal":  "TriggerInteractable.lua exists under Assets/Scripts.",
+                                             "docs":  "docs/TUTORIAL_LUA_INTERACTABLE.md",
+                                             "troubleshooting":  "docs/TROUBLESHOOTING_SCRIPT_ERRORS.md",
+                                             "commandId":  "script.new-lua"
+                                         },
+                                         {
+                                             "id":  "test_save_loop",
+                                             "title":  "Test save/load",
+                                             "howTo":  "Interact in play mode, stop, play again, and confirm the saved count loads.",
+                                             "targetPath":  "Assets/Scripts/SaveLoadPoint.lua",
+                                             "successSignal":  "SaveLoadPoint.lua exists and can write slot data in play mode.",
+                                             "docs":  "docs/FIRST_GAME_TUTORIAL.md",
+                                             "troubleshooting":  "docs/TROUBLESHOOTING_SCRIPT_ERRORS.md",
+                                             "commandId":  "play.toggle"
+                                         }
+                                     ]
+                   },
+    "tutorials":  [
+                      {
+                          "commandId":  "script.new-lua"
+                      },
+                      {
+                          "commandId":  "play.toggle"
+                      }
+                  ]
 }

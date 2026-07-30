@@ -8,6 +8,7 @@
 #include <unordered_map>
 #include <vector>
 #include "../AsyncLoader.h"
+#include "WorldStreamingContracts.h"
 
 struct WorldChunk
 {
@@ -22,6 +23,11 @@ struct WorldChunk
     bool desired = false;
     bool loaded = false;
     std::string error;
+    std::string assetGroup{ "World" };
+    std::size_t estimatedBytes = 0;
+    int priority = 0;
+    std::vector<std::string> dependencies;
+    std::size_t attempts = 0;
 };
 
 class StreamingManager
@@ -36,9 +42,31 @@ public:
         m_Chunks[name] = { name, virtualPath, minimumX, minimumZ, maximumX, maximumZ };
     }
 
+    void RegisterChunk(const StreamingChunkDescriptor& descriptor)
+    {
+        std::scoped_lock lock(m_Mutex);
+        WorldChunk chunk;
+        chunk.name = descriptor.id; chunk.virtualPath = descriptor.virtualPath;
+        chunk.minimumX = descriptor.minimumX; chunk.minimumZ = descriptor.minimumZ;
+        chunk.maximumX = descriptor.maximumX; chunk.maximumZ = descriptor.maximumZ;
+        chunk.assetGroup = descriptor.assetGroup; chunk.estimatedBytes = descriptor.estimatedBytes;
+        chunk.priority = descriptor.priority; chunk.dependencies = descriptor.dependencies;
+        m_Chunks[descriptor.id] = std::move(chunk);
+    }
+
     void SetCameraPos(const float x, const float z) { m_CamX=x; m_CamZ=z; }
     void SetLoadRadius(const float radius) { m_LoadRadius=std::max(radius, 0.0f); }
     void SetMemoryBudget(const std::size_t bytes) { m_Loader.SetMemoryBudget(bytes); }
+    void ConfigureBudget(const StreamingSchedulerBudget& budget)
+    {
+        m_Loader.SetMemoryBudget(budget.memoryBytes);
+        m_Loader.SetMaxConcurrent(budget.concurrentLoads);
+        m_BackgroundMicroseconds = budget.backgroundMicroseconds;
+    }
+    std::size_t ResidentBytes() const { return m_Loader.ResidentBytes(); }
+    std::size_t HighWaterBytes() const { return m_Loader.HighWaterBytes(); }
+    std::size_t MemoryBudget() const { return m_Loader.MemoryBudget(); }
+    std::size_t BackgroundMicroseconds() const { return m_BackgroundMicroseconds; }
 
     void Update()
     {
@@ -52,7 +80,11 @@ public:
                 const float dx=m_CamX-closestX, dz=m_CamZ-closestZ;
                 chunk.desired=dx*dx+dz*dz <= m_LoadRadius*m_LoadRadius;
                 if (chunk.desired && chunk.requestId==0)
-                    chunk.requestId=m_Loader.RequestLoad(chunk.virtualPath, JobPriority::Background);
+                {
+                    chunk.requestId=m_Loader.RequestLoad(chunk.virtualPath,
+                        chunk.priority > 0 ? JobPriority::Normal : JobPriority::Background);
+                    ++chunk.attempts;
+                }
                 else if (!chunk.desired && chunk.requestId!=0)
                 {
                     m_Loader.Release(chunk.requestId);
@@ -72,13 +104,26 @@ public:
         }
     }
 
+    bool Retry(const std::string& name)
+    {
+        std::scoped_lock lock(m_Mutex);
+        const auto found = m_Chunks.find(name);
+        if (found == m_Chunks.end() || found->second.state != AssetLoadState::Failed) return false;
+        auto& chunk = found->second;
+        if (chunk.requestId != 0) { m_Loader.Cancel(chunk.requestId); m_Loader.Release(chunk.requestId); }
+        chunk.requestId = m_Loader.RequestLoad(chunk.virtualPath,
+            chunk.priority > 0 ? JobPriority::Normal : JobPriority::Background);
+        ++chunk.attempts; chunk.state = AssetLoadState::Queued; chunk.error.clear(); chunk.desired = true;
+        return true;
+    }
+
     void CancelAll()
     {
         std::scoped_lock lock(m_Mutex);
         for (auto& [name, chunk] : m_Chunks)
         {
             (void)name;
-            if (chunk.requestId!=0) m_Loader.Cancel(chunk.requestId);
+            if (chunk.requestId!=0) { m_Loader.Cancel(chunk.requestId); m_Loader.Release(chunk.requestId); }
             chunk.requestId=0; chunk.desired=false; chunk.loaded=false; chunk.state=AssetLoadState::Unloaded;
         }
     }
@@ -120,4 +165,5 @@ private:
     std::unordered_map<std::string, WorldChunk> m_Chunks;
     AsyncLoader m_Loader;
     float m_CamX=0.0f, m_CamZ=0.0f, m_LoadRadius=100.0f;
+    std::size_t m_BackgroundMicroseconds=500;
 };

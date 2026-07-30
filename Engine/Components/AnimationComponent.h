@@ -29,6 +29,8 @@ struct AnimationTransition
     float threshold = 0.5f;
     float crossFadeSeconds = 0.15f;
     bool greaterOrEqual = true;
+    int priority = 0;
+    bool canInterrupt = true;
 };
 
 struct AnimationState
@@ -37,6 +39,8 @@ struct AnimationState
     TransformAnimationClip clip;
     bool loop = true;
     float speed = 1.0f;
+    float trimStart = 0.0f;
+    float trimEnd = 0.0f;
 };
 
 struct QuaternionKeyframe
@@ -77,6 +81,13 @@ struct AnimationEvent
     bool fired = false;
 };
 
+struct TransformAnimationSample
+{
+    Vec3 position{};
+    Vec3 rotation{};
+    Vec3 scale{ 1.0f, 1.0f, 1.0f };
+};
+
 struct AnimationComponent
 {
     std::string animationAsset;
@@ -85,6 +96,8 @@ struct AnimationComponent
     bool loop = true;
     float speed = 1.0f;
     float currentTime = 0.0f;
+    float playbackStart = 0.0f;
+    float playbackEnd = 0.0f;
     std::vector<AnimationEvent> events;
     std::vector<AnimationState> states;
     std::vector<AnimationTransition> transitions;
@@ -93,6 +106,7 @@ struct AnimationComponent
     std::string previousState;
     float crossFadeDuration = 0.0f;
     float crossFadeTime = 0.0f;
+    bool activeTransitionCanInterrupt = true;
     bool applyRootMotion = true;
     std::vector<SkeletonBone> skeleton;
     std::vector<SkeletalAnimationClip> skeletalClips;

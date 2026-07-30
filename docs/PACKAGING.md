@@ -135,3 +135,9 @@ Shipping builds now write Config/package_manifest.json with SHA-256 file hashes,
 Use tools/run-phase15-release-smoke.ps1 against an existing package to verify the signed update model, install/repair/uninstall preservation, corruption rejection, and Unicode path handling. Use tools/validate-crash-report-privacy.ps1 to launch the package crash simulation and reject personal or rooted paths. Release symbols are exported separately with tools/export-symbol-archive.ps1 and indexed by the exact build ID.
 
 MiniEnginePlayer.exe validates the package manifest and reads package-relative cooked data only. Game.exe remains the full gameplay launcher during incremental cooked-runtime migration. Production signing and clean-VM installer evidence are external release gates.
+
+## In-editor Release Manager
+
+Open **Build > Release Manager** to inspect the current Config/package_manifest.json using the same C++ model that validates command-line package output. The panel shows Development/Shipping policy, asset dependency blockers, debug-runtime and signature-policy failures, why each project/package file is included or excluded, separate symbol status, update channel and rollback history, and build-ID package differences.
+
+Set package diff baseline holds an explicit manifest snapshot; it does not depend on transient editor selection. Stage and launch external smoke copies the declared package to the operating-system temporary directory under its build ID and launches only a manifest-declared executable. The source package is not mutated. Shipping publication remains blocked when the package contains an obvious debug-postfix DLL or the configured update signature policy is invalid.

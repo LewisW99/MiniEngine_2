@@ -9,6 +9,8 @@
 #include <shobjidl.h>
 #include <objbase.h>
 #include "Projects/RecentProjects.h"
+#include "../../Engine/Editor/Projects/ProjectCreationWorkflow.h"
+#include <cstdlib>
 
 #pragma comment(lib, "Ole32.lib")
 
@@ -25,46 +27,44 @@ namespace
 
     constexpr StartupTemplateOption kProjectTemplates[] =
     {
-        {
-            "guided-first-game",
-            "Guided First Game",
-            "Creates a friendly first project path with starter Lua scripts and a visible checklist.",
-            "Best for a first run or beta tester.",
-            true
-        },
-        {
-            "lua-gameplay",
-            "Lua Gameplay",
-            "Starts with reusable player, interactable, UI prompt, and save/load script templates.",
-            "Best when you already know the editor shape.",
-            true
-        },
-        {
-            "blank-3d",
-            "Blank 3D",
-            "Creates the cleanest possible 3D project with no tutorial checklist.",
-            "Best for experiments and experienced users.",
-            false
-        }
+        { "guided-first-game", "Guided First Game",
+          "A complete first-project checklist with starter gameplay scripts.",
+          "Best for a first run or beta mission.", true },
+        { "lua-gameplay", "Lua Gameplay",
+          "Input, lifecycle, interaction, and save/load Lua examples.",
+          "Best for script-first gameplay.", true },
+        { "visual-scripting", "Visual Scripting",
+          "A pin-based Begin Play and Tick graph with Lua translation.",
+          "Best for node-based logic.", true },
+        { "modern-3d", "Modern 3D",
+          "A lit modern-forward scene with scalable quality defaults.",
+          "Best for contemporary 3D rendering.", true },
+        { "retro-3d", "Retro 3D",
+          "A low-resolution Retro PSX scene and profile.",
+          "Best for stylised low-spec games.", true },
+        { "dialogue", "Dialogue",
+          "A trigger, dialogue data, and Lua callback starter loop.",
+          "Best for narrative prototypes.", true },
+        { "runtime-ui", "Runtime UI",
+          "A controller-friendly menu, HUD, and scene action flow.",
+          "Best for UI-led projects.", true },
+        { "blank-3d", "Blank 3D",
+          "The cleanest possible 3D project with no tutorial checklist.",
+          "Best for experienced users.", false }
     };
 
     constexpr const char* kProjectTemplateNames[] =
     {
-        "Guided First Game",
-        "Lua Gameplay",
-        "Blank 3D"
+        "Guided First Game", "Lua Gameplay", "Visual Scripting", "Modern 3D",
+        "Retro 3D", "Dialogue", "Runtime UI", "Blank 3D"
     };
 
     const StartupTemplateOption& GetSelectedTemplate(int& index)
     {
         constexpr int count = static_cast<int>(sizeof(kProjectTemplates) / sizeof(kProjectTemplates[0]));
-        if (index < 0 || index >= count)
-        {
-            index = 0;
-        }
+        if (index < 0 || index >= count) index = 0;
         return kProjectTemplates[index];
     }
-
     void DrawMutedWrapped(const char* text)
     {
         ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
@@ -81,6 +81,16 @@ namespace
         DrawMutedWrapped(body);
         ImGui::EndChild();
         ImGui::PopStyleColor();
+    }
+
+    bool HasEnvironmentVariable(const char* name)
+    {
+        char* value = nullptr;
+        std::size_t length = 0;
+        const errno_t error = _dupenv_s(&value, &length, name);
+        const bool present = error == 0 && value != nullptr && length > 1;
+        std::free(value);
+        return present;
     }
 
     void ResetNewProjectState(char* projectName, const std::size_t projectNameSize, char* sceneName, const std::size_t sceneNameSize,
@@ -292,14 +302,31 @@ StartupResult StartupScreen::Draw()
         ImGui::Spacing();
         ImGui::Separator();
 
+        const bool sdkAvailable = HasEnvironmentVariable("VCToolsInstallDir") ||
+            HasEnvironmentVariable("VSINSTALLDIR");
+        const bool vcpkgAvailable = HasEnvironmentVariable("VCPKG_ROOT");
+        // Reaching this screen means the editor already created its required GL context.
+        const bool baselineGpuAvailable = true;
+        const auto checks = MiniEngine::ProjectCreationWorkflow::Inspect(
+            projectLocation, sdkAvailable, vcpkgAvailable, baselineGpuAvailable);
+        ImGui::SeparatorText("Environment checks");
+        for (const auto& check : checks)
+        {
+            const ImVec4 color = check.passed ? ImVec4(0.4f, 0.9f, 0.5f, 1.0f) :
+                (check.blocking ? ImVec4(1.0f, 0.4f, 0.3f, 1.0f) : ImVec4(1.0f, 0.75f, 0.25f, 1.0f));
+            ImGui::TextColored(color, "%s %s", check.passed ? "[OK]" : "[ACTION]", check.label.c_str());
+            if (!check.passed && ImGui::IsItemHovered()) ImGui::SetTooltip("%s\n%s", check.detail.c_str(), check.recovery.c_str());
+        }
+
         bool canCreate =
             strlen(projectName) > 0 &&
             strlen(sceneName) > 0 &&
-            !projectLocation.empty();
+            !projectLocation.empty() &&
+            MiniEngine::ProjectCreationWorkflow::CanCreate(checks);
 
         if (!canCreate)
         {
-            DrawInfoBox("Ready Check", "Enter a project name, startup scene, and writable folder to enable project creation.");
+            DrawInfoBox("Ready Check", "Enter a project name and scene, then resolve the blocking path or GPU checks. SDK/vcpkg warnings include recovery guidance but do not block use of packaged binaries.");
         }
 
         if (!canCreate)

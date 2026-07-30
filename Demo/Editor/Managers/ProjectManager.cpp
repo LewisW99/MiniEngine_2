@@ -426,6 +426,7 @@ namespace
         const char* targetPath;
         const char* docs;
         const char* troubleshooting;
+        const char* commandId = "";
     };
 
     struct ProjectTemplateDefinition
@@ -632,33 +633,42 @@ end
             }
         };
 
-        static const std::vector<ProjectTemplateDefinition> templates = {
-            {
-                "blank-3d",
-                "Blank 3D",
-                "A minimal 3D project with a camera, light, empty scene, and no tutorial checklist.",
-                false,
-                {},
-                {}
-            },
-            {
-                "guided-first-game",
-                "Guided First Game",
-                "Optional starter flow for making a tiny C++/Lua MiniEngine game without private guidance.",
-                true,
-                gameplayScripts,
-                guidedChecklist
-            },
-            {
-                "lua-gameplay",
-                "Lua Gameplay",
-                "A gameplay-oriented starter using reusable Lua player, trigger, UI, and save/load scripts.",
-                true,
-                gameplayScripts,
-                luaChecklist
-            }
+        static const std::vector<OnboardingChecklistDefinition> visualChecklist = {
+            { "open_visual_graph", "Open the starter graph", "Open Assets/Graphs/Starter.visualgraph and inspect Begin Play and Tick.", "Assets/Graphs/Starter.visualgraph", "docs/VISUAL_SCRIPTING.md", "docs/TROUBLESHOOTING.md", "script.visual-graph" },
+            { "play_visual_graph", "Run visual logic", "Enter Play and confirm the starter message appears without graph errors.", "Scenes/Main.scene", "docs/VISUAL_SCRIPTING.md", "docs/TROUBLESHOOTING_SCRIPT_ERRORS.md", "play.toggle" },
+            { "package_visual", "Package the graph", "Use Release Manager preflight, then build Development.", "PackagedBuild", "docs/PACKAGING.md", "docs/TROUBLESHOOTING_PACKAGE_STARTUP.md", "project.release-manager" }
+        };
+        static const std::vector<OnboardingChecklistDefinition> modernChecklist = {
+            { "render_modern", "Inspect Modern 3D", "Open Render Profiles and inspect modern-balanced lighting and scalability.", "Config/settings.json", "docs/RENDER_PROFILES.md", "docs/TROUBLESHOOTING.md", "project.render-profiles" },
+            { "play_modern", "Test the lit scene", "Enter Play and confirm the scene remains readable.", "Scenes/Main.scene", "docs/FIRST_GAME_TUTORIAL.md", "docs/TROUBLESHOOTING.md", "play.toggle" },
+            { "package_modern", "Package Modern 3D", "Run Release Manager preflight and build Development.", "PackagedBuild", "docs/PACKAGING.md", "docs/TROUBLESHOOTING_PACKAGE_STARTUP.md", "project.release-manager" }
+        };
+        static const std::vector<OnboardingChecklistDefinition> retroChecklist = {
+            { "render_retro", "Inspect Retro 3D", "Open Render Profiles and inspect psx-clean without affecting editor UI.", "Config/settings.json", "docs/RENDER_PROFILES.md", "docs/TROUBLESHOOTING.md", "project.render-profiles" },
+            { "play_retro", "Test the retro profile", "Enter Play and confirm low-resolution rendering and readable UI.", "Scenes/Main.scene", "docs/FIRST_GAME_TUTORIAL.md", "docs/TROUBLESHOOTING.md", "play.toggle" },
+            { "package_retro", "Package Retro 3D", "Run Release Manager preflight and build Development.", "PackagedBuild", "docs/PACKAGING.md", "docs/TROUBLESHOOTING_PACKAGE_STARTUP.md", "project.release-manager" }
+        };
+        static const std::vector<OnboardingChecklistDefinition> dialogueChecklist = {
+            { "dialogue_asset", "Inspect starter dialogue", "Open Audio, Dialogue & Runtime UI and inspect the starter dialogue script.", "Assets/Scripts/DialogueStarter.lua", "docs/RUNTIME_UI.md", "docs/TROUBLESHOOTING_SCRIPT_ERRORS.md", "project.media-ui" },
+            { "dialogue_play", "Trigger dialogue", "Enter Play and exercise the dialogue callback.", "Scenes/Main.scene", "docs/FIRST_GAME_TUTORIAL.md", "docs/TROUBLESHOOTING_SCRIPT_ERRORS.md", "play.toggle" },
+            { "package_dialogue", "Package dialogue", "Run Release Manager preflight and build Development.", "PackagedBuild", "docs/PACKAGING.md", "docs/TROUBLESHOOTING_PACKAGE_STARTUP.md", "project.release-manager" }
+        };
+        static const std::vector<OnboardingChecklistDefinition> uiChecklist = {
+            { "ui_asset", "Inspect starter runtime UI", "Open Audio, Dialogue & Runtime UI and inspect the starter callbacks.", "Assets/Scripts/RuntimeUIStarter.lua", "docs/RUNTIME_UI.md", "docs/TROUBLESHOOTING_SCRIPT_ERRORS.md", "project.media-ui" },
+            { "ui_play", "Navigate runtime UI", "Enter Play and test keyboard/controller focus.", "Scenes/Main.scene", "docs/FIRST_GAME_TUTORIAL.md", "docs/TROUBLESHOOTING.md", "play.toggle" },
+            { "package_ui", "Package runtime UI", "Run Release Manager preflight and build Development.", "PackagedBuild", "docs/PACKAGING.md", "docs/TROUBLESHOOTING_PACKAGE_STARTUP.md", "project.release-manager" }
         };
 
+        static const std::vector<ProjectTemplateDefinition> templates = {
+            { "blank-3d", "Blank 3D", "A minimal 3D project with no tutorial checklist.", false, {}, {} },
+            { "guided-first-game", "Guided First Game", "A complete first-project mission.", true, gameplayScripts, guidedChecklist },
+            { "lua-gameplay", "Lua Gameplay", "Reusable Lua player, interaction, UI, and save/load scripts.", true, gameplayScripts, luaChecklist },
+            { "visual-scripting", "Visual Scripting", "A pin-based event graph with Lua translation.", true, gameplayScripts, visualChecklist },
+            { "modern-3d", "Modern 3D", "Modern-forward lighting with scalable defaults.", true, gameplayScripts, modernChecklist },
+            { "retro-3d", "Retro 3D", "A clean Retro PSX profile starter.", true, gameplayScripts, retroChecklist },
+            { "dialogue", "Dialogue", "A trigger-to-dialogue Lua starter.", true, gameplayScripts, dialogueChecklist },
+            { "runtime-ui", "Runtime UI", "A controller-friendly menu and HUD starter.", true, gameplayScripts, uiChecklist }
+        };
         return templates;
     }
 
@@ -700,6 +710,54 @@ end
         }
     }
 
+    void WriteTemplateArtifacts(const Project& project, const ProjectTemplateDefinition& definition)
+    {
+        const auto writeIfMissing = [&](const std::filesystem::path& relativePath, const std::string& contents)
+        {
+            const auto resolved = SecurePath::ResolveContained(project.rootPath, relativePath, false);
+            if (!resolved || std::filesystem::exists(resolved.Value())) return;
+            std::filesystem::create_directories(resolved.Value().parent_path());
+            std::ofstream output(resolved.Value(), std::ios::binary | std::ios::trunc);
+            if (output.is_open()) output << contents;
+        };
+
+        if (std::string(definition.id) == "visual-scripting")
+        {
+            writeIfMissing("Assets/Graphs/Starter.visualgraph", R"json({
+  "format":"MiniEngineVisualGraph","version":2,"guid":"template-visual-starter","kind":"EntityBehaviour",
+  "variables":[],"dependencies":[],
+  "nodes":[
+    {"guid":"begin","type":"Event.Start","next":"hello","editor":{"position":[0,0]}},
+    {"guid":"hello","type":"Debug.Log","inputs":{"message":"Visual script started"},"editor":{"position":[260,0]}},
+    {"guid":"tick","type":"Event.Tick","editor":{"position":[0,180]}}
+  ],"links":[],"notes":[{"guid":"note","title":"Start here","text":"Drag from execution pins or right-click to add compatible nodes.","position":[-40,-80],"size":[620,360]}]
+})json");
+        }
+        else if (std::string(definition.id) == "dialogue")
+        {
+            writeIfMissing("Assets/Scripts/DialogueStarter.lua", R"lua(-- Dialogue template
+function OnStart(self)
+    print("Dialogue starter ready")
+end
+
+function OnTriggerEnter(self, other)
+    print("Hello from the dialogue trigger")
+end
+)lua");
+        }
+        else if (std::string(definition.id) == "runtime-ui")
+        {
+            writeIfMissing("Assets/Scripts/RuntimeUIStarter.lua", R"lua(-- Runtime UI template
+function OnStart(self)
+    print("Runtime UI starter ready")
+end
+
+function OnPlayButtonClicked(self)
+    Scene.LoadByBuildIndex(0)
+end
+)lua");
+        }
+    }
     void WriteOnboardingState(const Project& project, const ProjectTemplateDefinition& definition)
     {
         const std::filesystem::path onboardingPath = project.rootPath / "Config" / "onboarding.json";
@@ -714,6 +772,13 @@ end
                 { "targetPath", item.targetPath },
                 { "docs", item.docs },
                 { "troubleshooting", item.troubleshooting },
+                { "commandId", item.commandId[0] != '\0' ? item.commandId :
+                    (std::string(item.id).find("package") != std::string::npos ? "project.release-manager" :
+                    std::string(item.id).find("scene") != std::string::npos ? "scene.save" :
+                    std::string(item.id).find("visual") != std::string::npos ? "script.visual-graph" :
+                    std::string(item.id).find("render") != std::string::npos ? "project.render-profiles" :
+                    std::string(item.id).find("dialogue") != std::string::npos || std::string(item.id).find("ui") != std::string::npos ? "project.media-ui" :
+                    std::string(item.id).find("script") != std::string::npos ? "script.new-lua" : "play.toggle") },
                 { "completed", false },
                 { "completedAtUtc", "" }
             });
@@ -767,6 +832,8 @@ void ProjectManager::Create(const std::filesystem::path& rootPath, const Project
     s_ActiveProject.buildScenes.clear();
     s_ActiveProject.startupSceneId.clear();
     s_ActiveProject.buildProfile = BuildProfileSettings{};
+    s_ActiveProject.buildProfile.renderProfile = std::string(templateDefinition.id) == "retro-3d"
+        ? "psx-clean" : "modern-balanced";
 
     EntityManager entities(1);
     ComponentManager components;
@@ -784,6 +851,7 @@ void ProjectManager::Create(const std::filesystem::path& rootPath, const Project
     SaveProjectSettings(s_ActiveProject);
     SaveDefaultInputBindings(s_ActiveProject);
     WriteStarterScripts(s_ActiveProject, templateDefinition);
+    WriteTemplateArtifacts(s_ActiveProject, templateDefinition);
     WriteOnboardingState(s_ActiveProject, templateDefinition);
     std::filesystem::current_path(rootPath);
 }

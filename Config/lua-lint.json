@@ -1,0 +1,6 @@
+{
+  "language": "Lua54",
+  "globals": ["State", "Engine", "Transform", "Entity", "Physics", "Material", "Light", "Audio", "Animation", "Scene", "Save", "Dialogue", "Input", "Graph"],
+  "forbiddenCapabilities": ["io", "os", "package", "debug"],
+  "projectRelativeDiagnostics": true
+}

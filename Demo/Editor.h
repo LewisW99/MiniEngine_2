@@ -20,6 +20,13 @@
 #include "../Engine/Editor/Search/EditorSearchBuildQueue.h"
 #include "../Engine/Editor/Workspace/EditorPanelRegistry.h"
 #include "../Engine/Editor/Design/VisualGraphEditorModel.h"
+#include "../Engine/Editor/Scripting/LuaAuthoringWorkspace.h"
+#include "../Engine/Editor/Assets/AssetWorkflow.h"
+#include "../Engine/Editor/Rendering/RenderWorkflow.h"
+#include "../Engine/Editor/Animation/AnimationWorkflow.h"
+#include "../Engine/Editor/Play/PlayModeWorkflow.h"
+#include "../Engine/Editor/Projects/ProjectCreationWorkflow.h"
+#include "../Engine/Editor/Packaging/ReleaseManagerWorkflow.h"
 #include "../Engine/Scripting/VisualGraphSemantics.h"
 #include "MachineTuning.h"
 #include "PrototypeBuilder.h"
@@ -131,6 +138,9 @@ public:
     std::filesystem::path activeScenePath;
 
 	EngineMode GetEngineMode() const { return engineMode; }
+    float ResolvePlaySimulationDelta(float frameDeltaSeconds);
+    bool ArePlayEventsPaused() const;
+    void RecordPlayInput(std::uint64_t tick, const std::string& name, const nlohmann::json& value);
 
     ScriptSystem* scriptSystem = nullptr;
     int scriptCursorPos = 0;
@@ -173,6 +183,12 @@ private:
     void DrawProjectSettingsPanel();
     void DrawInputBindingsPanel();
     void DrawMachineTuningPanel();
+    void DrawPhysicsNavigationPanel();
+    void DrawMediaUIWorkflowPanel();
+    void DrawWorldStreamingPanel();
+    void DrawPlayModePanel();
+    void DrawLearningHelpPanel();
+    void DrawReleaseManagerPanel();
     void DrawOnboardingPanel();
     void DrawEnvironmentPanel();
     void DrawPostProcessPanel();
@@ -192,9 +208,12 @@ private:
 
     void EnterPlayMode();
 	void ExitPlayMode();
+    void FinalizePlayModeStop(MiniEngine::PlayChangePolicy policy);
 
     void CreateLuaScript(const std::string& name, ScriptTemplate templateType);
     void RefreshAssetDatabase();
+    void LoadAssetBrowserPreferences();
+    void SaveAssetBrowserPreferences() const;
     Entity CreateEntityFromAsset(const AssetInfo& asset, const Vec3* spawnPosition = nullptr);
     void ApplyAssetToSelectedEntity(const AssetInfo& asset);
     bool AcceptAssetPayload(const char* payloadType, std::string& assetPath) const;
@@ -230,12 +249,21 @@ private:
     bool ReimportSelectedAsset();
 
 	EngineMode engineMode = EngineMode::Editor;
+    MiniEngine::PlayModeWorkflow playModeWorkflow;
+    MiniEngine::PlayChangePolicy playChangePolicy = MiniEngine::PlayChangePolicy::Discard;
+    std::filesystem::path playEditSnapshotPath;
+    std::filesystem::path playRuntimeSnapshotPath;
+    std::optional<MiniEngine::RecoveryOffer> pendingRecoveryOffer;
+    bool showPlayModePanel = true;
+    bool showLearningHelpPanel = false;
+    bool showReleaseManagerPanel = false;
 
     bool requestCreateScriptPopup = false;
     char newScriptName[64] = "";
 
     std::vector<OpenScript> openScripts;
     int activeScriptIndex = -1;
+    MiniEngine::LuaAuthoringWorkspace luaAuthoringWorkspace;
 
     // Script editor helpers
     void DrawScriptEditor();
@@ -359,7 +387,14 @@ private:
     MiniEngine::EditorSearchSession entitySearchSession;
     MiniEngine::EditorSearchIndex visualNodeSearchIndex;
     MiniEngine::EditorSearchSession visualNodeSearchSession;
+    MiniEngine::AssetWorkflow assetWorkflow;
+    std::uint64_t assetOpenSequence = 0;
     int assetTypeFilter = 0;
     bool assetListView = false;
+    bool assetFavoritesOnly = false;
+    bool assetRecentsOnly = false;
+    char assetTagFilter[64] = "";
+    char assetCollectionName[96] = "";
+    char animationStateSearch[96] = "";
 
 };

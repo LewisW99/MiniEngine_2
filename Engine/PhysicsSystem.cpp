@@ -549,6 +549,17 @@ bool PhysicsSystem::HasLineOfSight(
 
 PhysicsBackendKind PhysicsSystem::GetBackendKind() { return PhysicsBackendKind::BuiltInDeterministic; }
 const char* PhysicsSystem::GetBackendName() { return "MiniPhysics deterministic fallback"; }
+PhysicsBackendCapabilities PhysicsSystem::GetBackendCapabilities() { return {}; }
+ColliderHandle PhysicsSystem::GetColliderHandle(const Entity entity)
+{
+    return entity ? ColliderHandle{ entity.id, entity.generation } : ColliderHandle{};
+}
+bool PhysicsSystem::IsColliderHandleValid(const EntityManager& entities, const ColliderHandle handle)
+{
+    return handle && entities.IsAlive({ handle.slot, handle.generation });
+}
+float PhysicsSystem::GetFixedTimeStep() { return FixedTimeStep; }
+int PhysicsSystem::GetMaximumFixedSteps() { return MaximumFixedSteps; }
 
 void PhysicsSystem::Reset()
 {

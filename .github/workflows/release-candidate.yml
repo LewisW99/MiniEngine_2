@@ -104,6 +104,9 @@ jobs:
         run: |
           $required = @("scene.vert","scene.frag","post.vert","post.frag","shadow.vert","shadow.frag","particle.vert","particle.frag")
           foreach ($name in $required) { if (-not (Test-Path (Join-Path ".\Engine\Shaders" $name))) { throw "Missing shader: $name" } }
+      - name: Validate versioned project templates and sample fixture
+        shell: pwsh
+        run: '.\tools\run-sample-template-smoke.ps1 -ProjectPath .\Samples\RetroPSXVerticalSlice\RetroPSXVerticalSlice.meproj'
       - name: Cook and package acceptance project
         shell: pwsh
         run: '.\x64\Release\Demo.exe --build-project .\Samples\RuntimeGameplayAcceptance\RuntimeGameplayAcceptance.meproj'

@@ -226,6 +226,43 @@ void Editor::DrawRenderProfilesPanel()
     }
     else ImGui::TextDisabled("Modern PBR compatibility: all supported material fields are active.");
 
+    if (ImGui::TreeNode("Profile Comparison And Cost"))
+    {
+        const auto differences = MiniEngine::RenderWorkflow::CompareProfiles(active, draft);
+        if (differences.empty()) ImGui::TextDisabled("Draft matches the active profile.");
+        for (const auto& difference : differences)
+        {
+            ImGui::Text("%s: %s -> %s", difference.setting.c_str(), difference.left.c_str(), difference.right.c_str());
+            ImGui::TextDisabled("%s", difference.costHint.c_str());
+        }
+        ImGui::TreePop();
+    }
+
+    if (ImGui::TreeNode("Shader Reachability"))
+    {
+        static bool shippingReachability = true;
+        ImGui::Checkbox("Shipping", &shippingReachability);
+        std::vector<MaterialComponent> materials;
+        if (entityMgr != nullptr && compMgr != nullptr)
+        {
+            for (EntityID id = 0; id < entityMgr->GetMaxEntities(); ++id)
+            {
+                const Entity entity = entityMgr->GetEntity(id);
+                if (entityMgr->IsAlive(entity) && compMgr->HasComponent<MaterialComponent>(entity))
+                    materials.push_back(compMgr->GetComponent<MaterialComponent>(entity));
+            }
+        }
+        const auto reachability = MiniEngine::RenderWorkflow::ResolveShaderReachability(materials, active, {},
+            shippingReachability ? MiniEngine::PackageRenderProfile::Shipping : MiniEngine::PackageRenderProfile::Development);
+        ImGui::Text("Included %zu | stripped %zu", reachability.included.size(), reachability.stripped.size());
+        for (const auto& shader : reachability.included) ImGui::BulletText("Keep %s", shader.c_str());
+        for (const auto& shader : reachability.stripped) ImGui::BulletText("Strip %s", shader.c_str());
+        for (const auto& diagnostic : reachability.diagnostics)
+            ImGui::TextColored(ImVec4(1.0f, 0.72f, 0.22f, 1.0f), "%s", diagnostic.c_str());
+        ImGui::TextDisabled("The same deterministic list is captured by Shipping package metadata.");
+        ImGui::TreePop();
+    }
+
     const char* debugLabels[] = { "Lit", "Overdraw", "Vertex Density", "Texture Resolution", "Colour Bands" };
     const Renderer::ViewMode debugModes[] = { Renderer::ViewMode::Lit, Renderer::ViewMode::OverdrawDebug,
         Renderer::ViewMode::VertexDensityDebug, Renderer::ViewMode::TextureResolutionDebug, Renderer::ViewMode::ColorBandDebug };

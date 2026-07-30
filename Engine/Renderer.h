@@ -574,6 +574,7 @@ private:
 
     Shader shader;
     Shader debugShader;
+    bool debugShaderAvailable = false;
     Shader postShader;
     Shader particleShader;
     Shader shadowShader;

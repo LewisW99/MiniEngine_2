@@ -131,6 +131,21 @@ void Editor::DrawVisualScriptingWindow()
     ImGui::SameLine();if(ImGui::Button("Frame All"))visualGraphEditor.frameAllRequested=true;
     ImGui::SameLine();if(ImGui::Button("Frame Selection"))visualGraphEditor.frameSelectionRequested=true;
     ImGui::SameLine();if(ImGui::Button("Duplicate"))visualGraphEditor.model.DuplicateSelection("-copy-"+std::to_string(visualGraphEditor.nextId++));
+    ImGui::SameLine();if(ImGui::Button("Generate Lua")){visualGraphEditor.luaPreview=VisualGraphLuaTranslator::Translate(visualGraphEditor.model.Document());visualGraphEditor.showLuaPreview=true;visualGraphEditor.generatedAssetWritten=false;if(!visualGraphEditor.luaPreview.success)EditorConsole::Error("[VisualScript] Lua generation blocked by graph errors.");}
+    ImGui::SameLine();if(ImGui::Button("Refactor..."))ImGui::OpenPopup("VisualGraphRefactor");
+    if(ImGui::BeginPopup("VisualGraphRefactor"))
+    {
+        const char* kinds[]={"Event","Variable","Function","Component Field","Asset Reference","Cross-Graph Call"};
+        ImGui::Combo("Symbol kind",&visualGraphEditor.renameKind,kinds,IM_ARRAYSIZE(kinds));
+        ImGui::InputText("Current name",visualGraphEditor.renameOld,IM_ARRAYSIZE(visualGraphEditor.renameOld));
+        ImGui::InputText("New name",visualGraphEditor.renameNew,IM_ARRAYSIZE(visualGraphEditor.renameNew));
+        if(ImGui::Button("Preview Rename")){visualGraphEditor.renamePreview=visualGraphEditor.model.PreviewRename(static_cast<VisualGraphSymbolKind>(visualGraphEditor.renameKind),visualGraphEditor.renameOld,visualGraphEditor.renameNew);visualGraphEditor.renamePreviewReady=true;}
+        if(visualGraphEditor.renamePreviewReady){ImGui::Text("%d declaration/reference changes",static_cast<int>(visualGraphEditor.renamePreview.references.size()));for(const auto& reference:visualGraphEditor.renamePreview.references)ImGui::BulletText("%s  %s",reference.nodeGuid.empty()?"Graph":reference.nodeGuid.c_str(),reference.propertyPath.c_str());if(ImGui::Button("Apply Rename")){std::string error;if(!visualGraphEditor.model.ApplyRename(static_cast<VisualGraphSymbolKind>(visualGraphEditor.renameKind),visualGraphEditor.renamePreview,error))EditorConsole::Error("[VisualScript] "+error);visualGraphEditor.renamePreviewReady=false;}}
+        ImGui::Separator();ImGui::InputText("Function name",visualGraphEditor.extractName,IM_ARRAYSIZE(visualGraphEditor.extractName));
+        if(ImGui::Button("Extract Selection")){std::string callGuid,error;if(!visualGraphEditor.model.ExtractSelectionToFunction(visualGraphEditor.extractName,callGuid,error))EditorConsole::Error("[VisualScript] "+error);}
+        if(visualGraphEditor.model.Selection().size()==1){ImGui::SameLine();if(ImGui::Button("Inline Selected Call")){std::string error;if(!visualGraphEditor.model.InlineFunctionCall(*visualGraphEditor.model.Selection().begin(),error))EditorConsole::Error("[VisualScript] "+error);}}
+        ImGui::EndPopup();
+    }
     ImGui::SameLine();if(ImGui::Button("Arrange"))ImGui::OpenPopup("VisualGraphArrange");
     if(ImGui::BeginPopup("VisualGraphArrange"))
     {
@@ -377,6 +392,37 @@ void Editor::DrawVisualScriptingWindow()
         }
     }
     const auto& debug=VisualScriptRuntime::DebugState();if(debug.graphPath==visualGraphEditor.logicalPath){ImGui::SeparatorText("Runtime Debug");if(debug.paused){ImGui::TextColored(EditorTheme::Color(EditorColorRole::Warning),"Paused: %s",debug.activeNodeGuid.c_str());if(ImGui::Button("Resume"))VisualScriptRuntime::Resume();}for(const auto& [name,value]:debug.watches)ImGui::TextWrapped("%s = %s",name.c_str(),value.dump().c_str());}ImGui::EndChild();ImGui::End();
+    if(visualGraphEditor.showLuaPreview)
+    {
+        if(ImGui::Begin("Visual Graph -> Lua Preview",&visualGraphEditor.showLuaPreview))
+        {
+            ImGui::TextWrapped("One-way generation: the visual graph remains authoritative and reverse conversion is not lossless.");
+            ImGui::InputText("New project-relative asset",visualGraphEditor.generatedLuaPath,IM_ARRAYSIZE(visualGraphEditor.generatedLuaPath));
+            if(ImGui::Button("Write New Lua Asset")){std::string error;visualGraphEditor.generatedAssetWritten=VisualGraphLuaTranslator::WriteNewProjectAsset(ProjectContext::GetProjectRoot(),visualGraphEditor.generatedLuaPath,visualGraphEditor.luaPreview,error);if(visualGraphEditor.generatedAssetWritten)EditorConsole::Log("[VisualScript] Generated new Lua asset: "+std::string(visualGraphEditor.generatedLuaPath));else EditorConsole::Error("[VisualScript] "+error);}
+            if(visualGraphEditor.generatedAssetWritten){ImGui::SameLine();if(ImGui::Button("Detach Entity to Generated Lua..."))ImGui::OpenPopup("Detach Generated Script");}
+            if(ImGui::BeginPopupModal("Detach Generated Script",nullptr,ImGuiWindowFlags_AlwaysAutoResize))
+            {
+                ImGui::TextWrapped("Switch the selected entity to the generated Lua asset? The visual graph asset and path are retained.");
+                if(ImGui::Button("Detach")){if(selectedEntity&&entityMgr->IsAlive(selectedEntity)&&compMgr->HasComponent<ScriptComponent>(selectedEntity)){auto& script=compMgr->GetComponent<ScriptComponent>(selectedEntity);script.ScriptPath=visualGraphEditor.generatedLuaPath;script.LogicMode=ScriptLogicMode::Lua;}ImGui::CloseCurrentPopup();}
+                ImGui::SameLine();if(ImGui::Button("Cancel"))ImGui::CloseCurrentPopup();ImGui::EndPopup();
+            }
+            ImGui::InputInt("Runtime error Lua line",&visualGraphEditor.sourceMapLine);ImGui::SameLine();if(ImGui::Button("Go to Graph Node")){const auto node=visualGraphEditor.luaPreview.NodeForLine(static_cast<std::size_t>(std::max(1,visualGraphEditor.sourceMapLine)));if(!node.empty()){visualGraphEditor.model.Select(node,false);visualGraphEditor.requestFocus=true;}}
+            if(!visualGraphEditor.luaPreview.warnings.empty()){ImGui::TextColored(EditorTheme::Color(EditorColorRole::Warning),"%d translation warning(s)",static_cast<int>(visualGraphEditor.luaPreview.warnings.size()));for(const auto& warning:visualGraphEditor.luaPreview.warnings)ImGui::BulletText("%s",warning.c_str());}
+            ImGui::Columns(2,"GraphLuaDiff",true);
+            ImGui::TextUnformatted("Visual graph source");
+            ImGui::BeginChild("GraphSource",{0,ImGui::GetContentRegionAvail().y},true,ImGuiWindowFlags_HorizontalScrollbar);
+            const std::string graphSource=visualGraphEditor.model.Document().dump(2);
+            ImGui::TextUnformatted(graphSource.c_str());
+            ImGui::EndChild();
+            ImGui::NextColumn();
+            ImGui::TextUnformatted("Generated Lua (new asset; existing files are never overwritten)");
+            ImGui::BeginChild("LuaSource",{0,ImGui::GetContentRegionAvail().y},true,ImGuiWindowFlags_HorizontalScrollbar);
+            ImGui::TextUnformatted(visualGraphEditor.luaPreview.source.c_str());
+            ImGui::EndChild();
+            ImGui::Columns(1);
+        }
+        ImGui::End();
+    }
 }
 
 void Editor::DrawGraphDiagnosticsWindow()

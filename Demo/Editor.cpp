@@ -51,6 +51,7 @@
 #include "../Engine/ProjectContext.h"
 #include "../Engine/Rendering/ResourceManager.h"
 #include "../Engine/SceneSerializer.h"
+#include "../Engine/Serialization/AtomicJsonFile.h"
 #include "Editor/Managers/ProjectManager.h"
 #include "PrototypeBuilder.h"
 #include <sstream>
@@ -1279,21 +1280,6 @@ static bool RayIntersectsAABB(const glm::vec3& rayOrigin,
 }
 
 
-static std::string GetCurrentLine(
-    const char* buffer,
-    int cursorPos)
-{
-    int start = cursorPos;
-    while (start > 0 && buffer[start - 1] != '\n')
-        start--;
-
-    int end = cursorPos;
-    while (buffer[end] && buffer[end] != '\n')
-        end++;
-
-    return std::string(buffer + start, buffer + end);
-}
-
 static bool IsValidLuaScriptName(const std::string& name)
 {
     if (name.empty())
@@ -1422,6 +1408,20 @@ bool Editor::LoadActiveProjectScene()
     EnsureDefaultDirectionalLight();
     SanitizeSelection();
     ResetSceneHistory("Scene loaded");
+    const auto& loadedProject = ProjectManager::GetActive();
+    const std::filesystem::path recoveryManifest = loadedProject.rootPath / ".mini" / "recovery" / "recovery_manifest.json";
+    std::ifstream recoveryInput(recoveryManifest, std::ios::binary);
+    if (recoveryInput.is_open())
+    {
+        const nlohmann::json recoveryJson = nlohmann::json::parse(recoveryInput, nullptr, false);
+        const auto recovery = MiniEngine::RecoveryOffer::FromJson(recoveryJson);
+        if (recovery && recovery.Value().projectId == loadedProject.runtimeIdentifier)
+        {
+            pendingRecoveryOffer = recovery.Value();
+            playModeWorkflow.BeginRecovery();
+            panelRegistry.SetOpen("play-mode", true);
+        }
+    }
     return true;
 }
 
@@ -1444,6 +1444,95 @@ static int ScriptEditorCallback(ImGuiInputTextCallbackData* data)
     return 0;
 }
 
+void Editor::LoadAssetBrowserPreferences()
+{
+    if (!ProjectManager::HasActiveProject()) return;
+    const auto path = ProjectManager::GetActive().rootPath / "Config" / "asset_browser.json";
+    std::error_code ec;
+    if (!std::filesystem::exists(path, ec)) return;
+    const auto bytes = std::filesystem::file_size(path, ec);
+    if (ec || bytes > 1024U * 1024U)
+    {
+        EditorConsole::Warn("[Assets] Asset browser preferences are unreadable or exceed 1 MiB.");
+        return;
+    }
+    std::ifstream input(path);
+    const auto root = nlohmann::json::parse(input, nullptr, false);
+    const bool validFormat = !root.is_discarded() && root.is_object() && root.contains("format") &&
+        root["format"].is_string() && root["format"].get<std::string>() == "MiniEngineAssetBrowser" &&
+        root.contains("version") && root["version"].is_number_integer() && root["version"].get<int>() == 1;
+    if (!validFormat)
+    {
+        EditorConsole::Warn("[Assets] Ignored malformed or unsupported asset browser preferences.");
+        return;
+    }
+    if (root.contains("favorites") && root["favorites"].is_array())
+        for (const auto& value : root["favorites"])
+            if (value.is_string()) assetWorkflow.SetFavorite(value.get<std::string>(), true);
+    if (root.contains("recents") && root["recents"].is_object())
+        for (auto item = root["recents"].begin(); item != root["recents"].end(); ++item)
+            if (item.value().is_number_unsigned())
+            {
+                const auto sequence = item.value().get<std::uint64_t>();
+                assetWorkflow.MarkOpened(item.key(), sequence);
+                assetOpenSequence = std::max(assetOpenSequence, sequence);
+            }
+    if (root.contains("tags") && root["tags"].is_object())
+        for (auto item = root["tags"].begin(); item != root["tags"].end(); ++item)
+        {
+            if (!item.value().is_array()) continue;
+            std::vector<std::string> values;
+            for (const auto& value : item.value())
+                if (value.is_string() && values.size() < 64) values.push_back(value.get<std::string>());
+            assetWorkflow.SetTags(item.key(), std::move(values));
+        }
+    if (root.contains("collections") && root["collections"].is_object())
+        for (auto item = root["collections"].begin(); item != root["collections"].end(); ++item)
+        {
+            if (!item.value().is_object()) continue;
+            MiniEngine::AssetBrowserQuery query;
+            if (item.value().contains("text") && item.value()["text"].is_string())
+                query.text = item.value()["text"].get<std::string>();
+            if (item.value().contains("favoritesOnly") && item.value()["favoritesOnly"].is_boolean())
+                query.favoritesOnly = item.value()["favoritesOnly"].get<bool>();
+            if (item.value().contains("recentsOnly") && item.value()["recentsOnly"].is_boolean())
+                query.recentsOnly = item.value()["recentsOnly"].get<bool>();
+            if (item.value().contains("types") && item.value()["types"].is_array())
+                for (const auto& value : item.value()["types"])
+                    if (value.is_string() && query.types.size() < 16) query.types.push_back(value.get<std::string>());
+            if (item.value().contains("tags") && item.value()["tags"].is_array())
+                for (const auto& value : item.value()["tags"])
+                    if (value.is_string() && query.tags.size() < 64) query.tags.push_back(value.get<std::string>());
+            assetWorkflow.SaveCollection(item.key(), std::move(query));
+        }
+}
+
+void Editor::SaveAssetBrowserPreferences() const
+{
+    if (!ProjectManager::HasActiveProject()) return;
+    nlohmann::json favorites = nlohmann::json::array();
+    nlohmann::json recents = nlohmann::json::object();
+    nlohmann::json tags = nlohmann::json::object();
+    for (const auto& asset : assetDB.GetAssets())
+    {
+        const std::string id = asset.guid.empty() ? asset.path : asset.guid;
+        const auto* record = assetWorkflow.Find(id);
+        if (record == nullptr) continue;
+        if (record->favorite) favorites.push_back(id);
+        if (record->lastOpened != 0) recents[id] = record->lastOpened;
+        if (!record->tags.empty()) tags[id] = record->tags;
+    }
+    nlohmann::json collections = nlohmann::json::object();
+    for (const auto& [name, query] : assetWorkflow.SavedCollections())
+        collections[name] = { { "text", query.text }, { "types", query.types }, { "tags", query.tags },
+            { "favoritesOnly", query.favoritesOnly }, { "recentsOnly", query.recentsOnly } };
+    const nlohmann::json root = { { "format", "MiniEngineAssetBrowser" }, { "version", 1 },
+        { "favorites", std::move(favorites) }, { "recents", std::move(recents) },
+        { "tags", std::move(tags) }, { "collections", std::move(collections) } };
+    const auto path = ProjectManager::GetActive().rootPath / "Config" / "asset_browser.json";
+    if (!AtomicJsonFile::Save(path, root, 2)) EditorConsole::Error("[Assets] Could not save asset browser preferences.");
+}
+
 void Editor::RefreshAssetDatabase()
 {
     if (!ProjectManager::HasActiveProject())
@@ -1454,6 +1543,24 @@ void Editor::RefreshAssetDatabase()
     assetDB.ClearPreviews();
     assetDB.SetRootPath(ProjectManager::GetActive().rootPath);
     assetDB.Scan(ProjectManager::GetActive().rootPath.string());
+    std::vector<MiniEngine::AssetWorkflowRecord> workflowRecords;
+    workflowRecords.reserve(assetDB.GetAssets().size());
+    for (const auto& asset : assetDB.GetAssets())
+    {
+        MiniEngine::AssetWorkflowRecord record;
+        record.guid = asset.guid.empty() ? asset.path : asset.guid;
+        record.path = asset.path;
+        record.name = asset.name;
+        record.type = assetDB.AssetTypeToString(asset.type);
+        record.dependencies = asset.dependencies;
+        record.cookedOutputs = asset.outputs;
+        record.sourceHash = asset.sourceHash;
+        record.settingsHash = asset.settingsHash;
+        workflowRecords.push_back(std::move(record));
+    }
+    assetWorkflow.Replace(std::move(workflowRecords));
+    LoadAssetBrowserPreferences();
+    assetWorkflow.ConfigureThumbnailBudgets(64U * 1024U * 1024U, 64U * 1024U * 1024U);
     RefreshUniversalSearchIndex();
     selectedAsset = nullptr;
     assetsScanned = true;
@@ -1761,6 +1868,17 @@ void Editor::CommitSceneEdit(const std::string& label)
     sceneDirty = sceneHistory.size() > 1;
     statusText = label;
     statusTimer = 1.4f;
+    if (engineMode == EngineMode::Play)
+    {
+        const std::string entityName = selectedEntity && entityMgr->IsAlive(selectedEntity)
+            ? meta.GetName(selectedEntity)
+            : "World";
+        playModeWorkflow.AppendTimelineEvent({
+            0, 0.0, entityName, "Scene", label,
+            "Editor/SceneEdit", scriptJump.pending ? scriptJump.scriptPath : std::string{},
+            scriptJump.pending ? scriptJump.line : 0
+        });
+    }
     RefreshUniversalSearchIndex();
 }
 
@@ -1900,16 +2018,18 @@ void Editor::WriteRecoverySnapshot(const std::string& reason)
         (project.scenePath.stem().string() + "-autosave.scene");
     SceneSerializer::Save(snapshotPath.string(), *entityMgr, *compMgr, meta);
 
-    std::ofstream manifest(recoveryRoot / "recovery_manifest.json", std::ios::out | std::ios::trunc);
-    if (manifest.is_open())
+    const std::filesystem::path sceneRelative = std::filesystem::relative(project.scenePath, project.rootPath, ec);
+    const std::filesystem::path snapshotRelative = std::filesystem::relative(snapshotPath, project.rootPath, ec);
+    if (!ec)
     {
-        manifest << "{\n"
-            << "  \"format\": \"MiniEngineRecoverySnapshot\",\n"
-            << "  \"version\": 1,\n"
-            << "  \"activeScene\": \"" << project.scenePath.generic_string() << "\",\n"
-            << "  \"snapshot\": \"" << snapshotPath.generic_string() << "\",\n"
-            << "  \"reason\": \"" << reason << "\"\n"
-            << "}\n";
+        const MiniEngine::RecoveryOffer offer{
+            project.runtimeIdentifier,
+            sceneRelative.generic_string(),
+            snapshotRelative.generic_string(),
+            reason,
+            std::to_string(std::time(nullptr))
+        };
+        (void)AtomicJsonFile::Save(recoveryRoot / "recovery_manifest.json", offer.ToJson(), 2);
     }
 }
 
@@ -2303,9 +2423,24 @@ void Editor::StartLightingBake()
         }
     }
 
+    const std::string bakeInputHash = std::to_string(lightingBake.staticObjectCount) + ":" +
+        std::to_string(lightingBake.lightCount) + ":" + activeScenePath.generic_string();
+    const auto preflight = MiniEngine::RenderWorkflow::PreflightBake(
+        static_cast<std::size_t>(lightingBake.staticObjectCount), static_cast<std::size_t>(lightingBake.lightCount),
+        2048, 256, bakeInputHash);
+    if (!preflight.valid)
+    {
+        lightingBake.running = false;
+        lightingBake.step = "Preflight failed";
+        lightingBake.lastSummary = preflight.warnings.empty() ? "Lighting bake preflight failed." : preflight.warnings.front();
+        EditorConsole::Warn("[Lighting] " + lightingBake.lastSummary);
+        return;
+    }
+    lightingBake.lastSummary = "Preflight: estimated " + std::to_string(preflight.estimatedSeconds) + " seconds";
     EditorConsole::Log("[Lighting] Started bake preview for " +
         std::to_string(lightingBake.staticObjectCount) + " static object(s) and " +
-        std::to_string(lightingBake.lightCount) + " bake light(s).");
+        std::to_string(lightingBake.lightCount) + " bake light(s); estimated " +
+        std::to_string(preflight.estimatedSeconds) + " seconds.");
 }
 
 void Editor::CompleteLightingBake()
@@ -2888,6 +3023,7 @@ void Editor::Draw()
     if (allowGlobalShortcut && ImGui::IsKeyPressed(ImGuiKey_F1))
     {
         showOnboardingPanel = true;
+        panelRegistry.SetOpen("learning-help", true);
     }
 
     if (allowGlobalShortcut && io.KeyCtrl && !io.KeyShift && ImGui::IsKeyPressed(ImGuiKey_B))
@@ -3103,6 +3239,10 @@ void Editor::Draw()
             {
                 showMachineTuningPanel = true;
             }
+            ImGui::Separator();
+            if (ImGui::MenuItem("Physics & Navigation...")) panelRegistry.SetOpen("physics-navigation", true);
+            if (ImGui::MenuItem("Audio, Dialogue & Runtime UI...")) panelRegistry.SetOpen("media-ui", true);
+            if (ImGui::MenuItem("World Streaming...")) panelRegistry.SetOpen("world-streaming", true);
 
             ImGui::EndMenu();
         }
@@ -3189,6 +3329,11 @@ void Editor::Draw()
                 showBuildSettingsPanel = true;
             }
 
+            if (ImGui::MenuItem("Release Manager"))
+            {
+                panelRegistry.SetOpen("release-manager", true);
+            }
+
             if (ImGui::MenuItem("Build Project", "Ctrl+Shift+B", false, !packageBuildRunning))
             {
                 if (buildSettingsDirty)
@@ -3207,6 +3352,10 @@ void Editor::Draw()
         if (ImGui::BeginMenu("Help"))
         {
             ImGui::MenuItem("Onboarding Guide", "F1", &showOnboardingPanel);
+            if (ImGui::MenuItem("Learning & Context Help"))
+            {
+                panelRegistry.SetOpen("learning-help", true);
+            }
 
             if (ImGui::MenuItem("Getting Started"))
             {
@@ -3537,6 +3686,28 @@ void Editor::DrawEnvironmentPanel()
         ImGui::TextDisabled("Range culled %zu | frustum culled %zu | budget culled %zu | shadow slices %zu", lighting.culledByRange, lighting.culledByFrustum, lighting.culledByBudget, lighting.shadowAtlas.size());
         if (lighting.shadowAtlasSize > 0) ImGui::TextDisabled("Shadow atlas: %dx%d (profile/device bounded)", lighting.shadowAtlasSize, lighting.shadowAtlasSize);
         for (const auto& warning : lighting.warnings) DrawMutedWrapped(warning.c_str());
+        if (ImGui::TreeNode("Per-Light Estimated Cost"))
+        {
+            std::vector<LightComponent> lightComponents;
+            for (EntityID id = 0; id < entityMgr->GetMaxEntities(); ++id)
+            {
+                const Entity entity = entityMgr->GetEntity(id);
+                if (entityMgr->IsAlive(entity) && compMgr->HasComponent<LightComponent>(entity))
+                    lightComponents.push_back(compMgr->GetComponent<LightComponent>(entity));
+            }
+            const int quality = static_cast<int>(renderer->GetActiveRenderProfile().quality);
+            const auto preset = MiniEngine::RenderWorkflow::Preset(quality <= 0 ? "Potato" : (quality >= 2 ? "High" : "Balanced"));
+            const auto budget = MiniEngine::RenderWorkflow::BuildLightingBudget(lightComponents, preset);
+            ImGui::Text("Estimated %.2f ms | shadow %.2f MiB / %.2f MiB", budget.estimatedMilliseconds,
+                static_cast<double>(budget.totalShadowBytes) / (1024.0 * 1024.0),
+                static_cast<double>(preset.atlasBudgetBytes) / (1024.0 * 1024.0));
+            for (const auto& item : budget.lights)
+                ImGui::BulletText("Light %zu: %.2f ms, %.2f MiB - %s", item.index, item.estimatedMilliseconds,
+                    static_cast<double>(item.shadowBytes) / (1024.0 * 1024.0), item.explanation.c_str());
+            for (const auto& warning : budget.warnings)
+                ImGui::TextColored(EditorTheme::Color(EditorColorRole::Warning), "%s", warning.c_str());
+            ImGui::TreePop();
+        }
         if (renderer->GetShadowAtlasTextureID() != 0 && ImGui::TreeNode("Shadow Atlas Preview"))
         {
             ImGui::Image((ImTextureID)(intptr_t)renderer->GetShadowAtlasTextureID(), ImVec2(192.0f, 192.0f), ImVec2(0, 1), ImVec2(1, 0));
@@ -3552,14 +3723,24 @@ void Editor::DrawEnvironmentPanel()
         CreateEntityFromTemplate(EditorEntityTemplate::LocalFogVolume);
     }
     SameLineIfRoom(140.0f);
-    if (ImGui::Button("Bake Lighting", ImVec2(130.0f, 30.0f)) && !lightingBake.running)
+    if (!lightingBake.running)
     {
-        StartLightingBake();
+        if (ImGui::Button("Bake Lighting", ImVec2(130.0f, 30.0f))) StartLightingBake();
     }
-    if (lightingBake.hasResult)
+    else
     {
-        ImGui::TextDisabled("%s", lightingBake.lastSummary.c_str());
+        ImGui::ProgressBar(lightingBake.progress, ImVec2(220.0f, 0.0f), lightingBake.step.c_str());
+        ImGui::SameLine();
+        if (ImGui::Button("Cancel Bake"))
+        {
+            lightingBake.running = false;
+            lightingBake.hasResult = false;
+            lightingBake.step = "Cancelled";
+            lightingBake.lastSummary = "Bake cancelled before publication; no partial result was published.";
+            EditorConsole::Warn("[Lighting] " + lightingBake.lastSummary);
+        }
     }
+    if (!lightingBake.lastSummary.empty()) ImGui::TextDisabled("%s", lightingBake.lastSummary.c_str());
 
     ImGui::End();
 }
@@ -3591,6 +3772,40 @@ void Editor::DrawPostProcessPanel()
     DrawMutedWrapped("The ordered HDR chain resolves volume overrides, bloom, exposure, tone mapping, .cube LUT grading, lens effects, FXAA, and one final sRGB conversion. Low profiles skip bloom.");
     const auto& activePost = renderer->GetResolvedPostProcess();
     ImGui::TextDisabled("Active contributors: %zu | passes: %zu", activePost.contributors.size(), renderer->GetPostProcessPasses().size());
+    if (ImGui::TreeNode("Contribution Breakdown"))
+    {
+        const auto contributions = MiniEngine::RenderWorkflow::ExplainPostStack(activePost, {});
+        for (const auto& contribution : contributions)
+        {
+            ImGui::Text("%s: %.2f", contribution.pass.c_str(), contribution.weight);
+            ImGui::SameLine();
+            ImGui::TextDisabled("%s", contribution.explanation.c_str());
+        }
+        ImGui::TreePop();
+    }
+    if (ImGui::TreeNode("LUT Before / After"))
+    {
+        static float lutSplit = 0.5f;
+        ImGui::SliderFloat("Split", &lutSplit, 0.0f, 1.0f);
+        if (!activePost.lutPath.empty() && ProjectManager::HasActiveProject())
+        {
+            const auto lutPath = ProjectManager::GetActive().rootPath / activePost.lutPath;
+            const auto loadedLut = PostProcessPipeline::LoadCubeLut(lutPath);
+            if (loadedLut)
+            {
+                const auto preview = MiniEngine::RenderWorkflow::PreviewLut(
+                    loadedLut.Value(), glm::vec3(0.72f, 0.42f, 0.18f), activePost.lutIntensity, lutSplit);
+                ImGui::ColorButton("Before", ImVec4(preview.before.r, preview.before.g, preview.before.b, 1.0f), 0, ImVec2(96.0f, 48.0f));
+                ImGui::SameLine();
+                ImGui::ColorButton("After", ImVec4(preview.after.r, preview.after.g, preview.after.b, 1.0f), 0, ImVec2(96.0f, 48.0f));
+                ImGui::TextDisabled("Split %.0f%% | intensity %.2f | %s", preview.split * 100.0f,
+                    activePost.lutIntensity, activePost.lutPath.c_str());
+            }
+            else ImGui::TextColored(EditorTheme::Color(EditorColorRole::Warning), "Could not load %s", activePost.lutPath.c_str());
+        }
+        else ImGui::TextDisabled("Assign and enable a .cube LUT on a contributing volume.");
+        ImGui::TreePop();
+    }
 
     ImGui::SeparatorText("Volumes");
     if (ImGui::Button("Add Global Volume", ImVec2(150.0f, 30.0f)))
@@ -4453,6 +4668,38 @@ void Editor::DrawDetails()
                 compMgr->GetComponent<MaterialComponent>(selectedEntity);
 
             ImGui::SeparatorText("Material");
+            static int materialPreviewMode = 0;
+            ImGui::RadioButton("Sphere Preview", &materialPreviewMode, 0);
+            ImGui::SameLine();
+            ImGui::RadioButton("Scene Preview", &materialPreviewMode, 1);
+            const auto materialView = MiniEngine::RenderWorkflow::InspectMaterial(material,
+                materialPreviewMode == 0 ? MiniEngine::MaterialPreviewShape::Sphere : MiniEngine::MaterialPreviewShape::Scene);
+            ImGui::TextDisabled(materialPreviewMode == 0
+                ? "Sphere preview uses the material contract; select Scene Preview to inspect it in the live viewport."
+                : "The selected mesh is the live material preview in the Scene viewport.");
+            if (ImGui::TreeNode("Texture Color Spaces"))
+            {
+                for (const auto& [slot, colorSpace] : materialView.colorSpaceLabels)
+                    ImGui::BulletText("%s: %s", slot.c_str(), colorSpace.c_str());
+                ImGui::TreePop();
+            }
+            for (const auto& warning : materialView.warnings)
+                ImGui::TextColored(EditorTheme::Color(EditorColorRole::Warning), "%s", warning.c_str());
+            if (renderer != nullptr && ImGui::TreeNode("Profile-Aware Material Controls"))
+            {
+                const auto controls = MiniEngine::RenderWorkflow::ControlsForProfile(
+                    renderer->GetActiveRenderProfile(), 8192, true);
+                for (const auto& control : controls)
+                {
+                    if (!control.visible) continue;
+                    ImGui::TextColored(control.supported ? EditorTheme::Color(EditorColorRole::Success) :
+                        EditorTheme::Color(EditorColorRole::Warning), "%s: %s", control.id.c_str(),
+                        control.supported ? "supported" : control.fallback.c_str());
+                    ImGui::SameLine();
+                    ImGui::TextDisabled("%s", control.explanation.c_str());
+                }
+                ImGui::TreePop();
+            }
             ImGui::TextDisabled("Drop a material asset here to apply a saved material.");
             if (ImGui::BeginDragDropTarget())
             {
@@ -5369,6 +5616,23 @@ void Editor::DrawDetails()
             {
                 entry.text = buffer;
             }
+            char speakerBuffer[96] = {};
+            char localizationBuffer[160] = {};
+            char eventBuffer[128] = {};
+            char luaBuffer[128] = {};
+            char graphBuffer[128] = {};
+            strncpy_s(speakerBuffer, entry.speaker.c_str(), sizeof(speakerBuffer) - 1);
+            strncpy_s(localizationBuffer, entry.localizationKey.c_str(), sizeof(localizationBuffer) - 1);
+            strncpy_s(eventBuffer, entry.eventName.c_str(), sizeof(eventBuffer) - 1);
+            strncpy_s(luaBuffer, entry.luaFunction.c_str(), sizeof(luaBuffer) - 1);
+            strncpy_s(graphBuffer, entry.visualGraphEvent.c_str(), sizeof(graphBuffer) - 1);
+            if (ImGui::InputText("Speaker", speakerBuffer, IM_ARRAYSIZE(speakerBuffer))) entry.speaker = speakerBuffer;
+            if (ImGui::InputText("Localization Key", localizationBuffer, IM_ARRAYSIZE(localizationBuffer))) entry.localizationKey = localizationBuffer;
+            ImGui::InputInt("Next Entry", &entry.nextEntryId);
+            entry.nextEntryId = std::max(entry.nextEntryId, 0);
+            if (ImGui::InputText("Event", eventBuffer, IM_ARRAYSIZE(eventBuffer))) entry.eventName = eventBuffer;
+            if (ImGui::InputText("Lua Handler", luaBuffer, IM_ARRAYSIZE(luaBuffer))) entry.luaFunction = luaBuffer;
+            if (ImGui::InputText("Visual Graph Event", graphBuffer, IM_ARRAYSIZE(graphBuffer))) entry.visualGraphEvent = graphBuffer;
 
             ImGui::Separator();
             ImGui::PopID();
@@ -5514,17 +5778,111 @@ void Editor::DrawDetails()
         if (ImGui::Button("Import Model Clips"))
         {
             const auto clips = AssetImporter::ImportAnimationClips(animation.animationAsset);
-            animation.skeletalImportAttempted = true;
-            AssetImporter::ImportSkeletalAnimation(animation.animationAsset, animation.skeleton, animation.skeletalClips);
-            if (!clips.empty())
+            std::vector<SkeletonBone> importedSkeleton;
+            std::vector<SkeletalAnimationClip> importedSkeletalClips;
+            AssetImporter::ImportSkeletalAnimation(animation.animationAsset, importedSkeleton, importedSkeletalClips);
+            if (!clips.empty() && animation.states.empty())
             {
-                animation.states.clear();
-                for (const auto& clip : clips) animation.states.push_back({clip.name, clip, true, 1.0f});
-                animation.clip = clips.front(); animation.currentState = clips.front().name; animation.currentTime = 0.0f;
+                for (const auto& clip : clips)
+                {
+                    AnimationState state{ clip.name, clip, true, 1.0f };
+                    state.trimEnd = clip.duration;
+                    animation.states.push_back(std::move(state));
+                }
+                animation.skeleton = std::move(importedSkeleton);
+                animation.skeletalClips = std::move(importedSkeletalClips);
+                animation.skeletalImportAttempted = true;
+                AnimationSystem::Play(animation, animation.states.front().name);
+            }
+            else if (!clips.empty())
+            {
+                MiniEngine::AnimationWorkflow reimportWorkflow;
+                reimportWorkflow.Load(animation);
+                const auto result = reimportWorkflow.ReimportPreservingAuthoring(
+                    clips, std::move(importedSkeleton), std::move(importedSkeletalClips));
+                animation = reimportWorkflow.Document();
+                if (!result.success) EditorConsole::Warn("[Animation] Reimport completed with no matching authored states.");
+                for (const auto& warning : result.warnings) EditorConsole::Warn("[Animation] " + warning);
             }
         }
         ImGui::EndDisabled();
         ImGui::SameLine(); ImGui::TextDisabled("%zu imported state(s)", animation.states.size());
+
+        MiniEngine::AnimationWorkflow animationWorkflow;
+        animationWorkflow.Load(animation);
+        if (ImGui::TreeNodeEx("State Machine And Blend Tree", ImGuiTreeNodeFlags_DefaultOpen))
+        {
+            ImGui::InputTextWithHint("##AnimationStateSearch", "Search states...", animationStateSearch, IM_ARRAYSIZE(animationStateSearch));
+            const auto stateMatches = animationWorkflow.SearchStates(animationStateSearch);
+            for (const auto& match : stateMatches)
+            {
+                if (ImGui::Selectable(match.stateName.c_str(), animation.currentState == match.stateName))
+                    AnimationSystem::Play(animation, match.stateName, 0.15f);
+            }
+            for (std::size_t stateIndex = 0; stateIndex < animation.states.size(); ++stateIndex)
+            {
+                auto& state = animation.states[stateIndex];
+                ImGui::PushID(static_cast<int>(stateIndex));
+                if (ImGui::TreeNode(state.name.c_str()))
+                {
+                    float trimEnd = state.trimEnd > state.trimStart ? state.trimEnd : state.clip.duration;
+                    ImGui::DragFloat("Trim Start", &state.trimStart, 0.01f, 0.0f, std::max(0.0f, trimEnd - 0.001f));
+                    if (ImGui::DragFloat("Trim End", &trimEnd, 0.01f, state.trimStart + 0.001f, state.clip.duration))
+                        state.trimEnd = trimEnd;
+                    ImGui::DragFloat("State Speed", &state.speed, 0.01f, 0.01f, 8.0f);
+                    ImGui::Checkbox("State Loop", &state.loop);
+                    if (ImGui::SmallButton("Play State")) AnimationSystem::Play(animation, state.name, 0.15f);
+                    MiniEngine::AnimationWorkflow stateWorkflow;
+                    stateWorkflow.Load(animation);
+                    const auto path = stateWorkflow.RootMotionPath(state.name, 16);
+                    if (!path.empty()) ImGui::TextDisabled("Root path: %zu samples, (%.2f %.2f %.2f) -> (%.2f %.2f %.2f)",
+                        path.size(), path.front().x, path.front().y, path.front().z,
+                        path.back().x, path.back().y, path.back().z);
+                    ImGui::TreePop();
+                }
+                ImGui::PopID();
+            }
+
+            ImGui::SeparatorText("Transitions");
+            for (std::size_t transitionIndex = 0; transitionIndex < animation.transitions.size(); ++transitionIndex)
+            {
+                auto& transition = animation.transitions[transitionIndex];
+                ImGui::PushID(static_cast<int>(transitionIndex));
+                ImGui::Text("%s -> %s [%s]", transition.fromState.c_str(), transition.toState.c_str(), transition.parameter.c_str());
+                ImGui::SliderInt("Priority", &transition.priority, -100, 100);
+                ImGui::SameLine();
+                ImGui::Checkbox("Can Interrupt", &transition.canInterrupt);
+                ImGui::DragFloat("Threshold", &transition.threshold, 0.01f);
+                ImGui::PopID();
+            }
+            if (animation.states.size() >= 2 && ImGui::Button("Add Transition"))
+            {
+                AnimationTransition transition;
+                transition.fromState = animation.states[0].name;
+                transition.toState = animation.states[1].name;
+                transition.parameter = "Speed";
+                animation.parameters.try_emplace(transition.parameter, 0.0f);
+                animation.transitions.push_back(std::move(transition));
+            }
+            MiniEngine::AnimationWorkflow transitionWorkflow;
+            transitionWorkflow.Load(animation);
+            for (const auto& transition : transitionWorkflow.VisualizeTransitions())
+                ImGui::TextColored(transition.active ? EditorTheme::Color(EditorColorRole::Success) :
+                    EditorTheme::Color(EditorColorRole::Info), "%s -> %s | priority %d | %s", transition.fromState.c_str(),
+                    transition.toState.c_str(), transition.priority, transition.explanation.c_str());
+
+            ImGui::SeparatorText("Live Blend Tree");
+            static float blendParameter = 0.0f;
+            ImGui::DragFloat("Blend Parameter", &blendParameter, 0.01f);
+            std::vector<MiniEngine::BlendTreeChild> blendChildren;
+            for (std::size_t index = 0; index < animation.states.size(); ++index)
+                blendChildren.push_back({ animation.states[index].name, static_cast<float>(index) });
+            for (const auto& weight : MiniEngine::AnimationWorkflow::EvaluateBlendTree(blendChildren, blendParameter))
+            {
+                ImGui::ProgressBar(weight.weight, ImVec2(140.0f, 0.0f), weight.stateName.c_str());
+            }
+            ImGui::TreePop();
+        }
 
         ImGui::Checkbox("Playing", &animation.playing);
         ImGui::Checkbox("Loop", &animation.loop);
@@ -5535,6 +5893,37 @@ void Editor::DrawDetails()
         ImGui::TextDisabled("State: %s  Bones: %zu  Blend: %.2f / %.2f",
             animation.currentState.empty() ? "<direct clip>" : animation.currentState.c_str(),
             animation.bonePalette.size(), animation.crossFadeTime, animation.crossFadeDuration);
+        if (ImGui::TreeNode("Runtime Animation Inspector"))
+        {
+            MiniEngine::AnimationWorkflow runtimeWorkflow;
+            runtimeWorkflow.Load(animation);
+            const auto snapshot = runtimeWorkflow.InspectRuntime();
+            ImGui::Text("Current %s | Previous %s", snapshot.currentState.empty() ? "<direct>" : snapshot.currentState.c_str(),
+                snapshot.previousState.empty() ? "<none>" : snapshot.previousState.c_str());
+            ImGui::ProgressBar(snapshot.normalizedTime, ImVec2(180.0f, 0.0f), "Normalized Time");
+            ImGui::ProgressBar(snapshot.crossFadeWeight, ImVec2(180.0f, 0.0f), "Blend Weight");
+            ImGui::Text("Root motion %.2f %.2f %.2f | palette %zu bones", snapshot.rootMotionPosition.x,
+                snapshot.rootMotionPosition.y, snapshot.rootMotionPosition.z, snapshot.boneCount);
+            for (auto& [name, value] : animation.parameters)
+            {
+                ImGui::PushID(name.c_str());
+                ImGui::DragFloat(name.c_str(), &value, 0.01f);
+                ImGui::PopID();
+            }
+            for (const auto& eventName : snapshot.firedEvents) ImGui::BulletText("Fired: %s", eventName.c_str());
+            std::vector<std::string> targetBones;
+            targetBones.reserve(animation.skeleton.size());
+            for (const auto& bone : animation.skeleton) targetBones.push_back(bone.name);
+            for (const auto& diagnostic : runtimeWorkflow.DiagnoseRetarget(targetBones))
+                ImGui::TextColored(diagnostic.severity == "Error" ? EditorTheme::Color(EditorColorRole::Error) :
+                    EditorTheme::Color(EditorColorRole::Warning), "%s: %s", diagnostic.bone.c_str(), diagnostic.message.c_str());
+            const auto budget = MiniEngine::AnimationWorkflow::ResolveSkinningBudget(
+                renderer != nullptr ? renderer->GetActiveRenderProfile().quality : RenderQualityTier::Low, renderer != nullptr);
+            ImGui::TextDisabled("%s skinning: %zu bones/mesh, %zu visible meshes - %s",
+                budget.gpuSkinning ? "GPU" : "CPU", budget.maximumBonesPerMesh,
+                budget.maximumVisibleSkinnedMeshes, budget.explanation.c_str());
+            ImGui::TreePop();
+        }
         if (ImGui::Button("Capture Clip As State"))
         {
             AnimationState state; state.name = "State" + std::to_string(animation.states.size() + 1);
@@ -5612,7 +6001,39 @@ void Editor::DrawDetails()
                     }
                     ImGui::EndDragDropTarget();
                 }
-
+                MiniEngine::AnimationWorkflow insertionWorkflow;
+                insertionWorkflow.Load(animation);
+                const auto insertion = insertionWorkflow.CreateEventInsertion(event);
+                if (ImGui::Button("Insert Lua Handler"))
+                {
+                    pendingScriptInsert = insertion.luaSnippet;
+                    FocusScriptEditor();
+                    statusText = "Animation Lua handler queued in the active script";
+                    statusTimer = 3.0f;
+                }
+                ImGui::SameLine();
+                if (ImGui::Button("Insert Graph Event"))
+                {
+                    if (!visualGraphEditor.loaded)
+                    {
+                        statusText = "Open a visual graph before inserting an animation event";
+                        statusTimer = 3.0f;
+                    }
+                    else
+                    {
+                        const std::string nodeGuid = "animation-event-" + std::to_string(visualGraphEditor.nextId++);
+                        visualGraphEditor.model.BeginTransaction("Insert animation event");
+                        const bool added = visualGraphEditor.model.AddNode(nodeGuid,
+                            insertion.graphNode.value("type", std::string("Event.Animation")),
+                            visualGraphEditor.contextGraphPosition.x, visualGraphEditor.contextGraphPosition.y) &&
+                            visualGraphEditor.model.SetInput(nodeGuid, "event", event.name) &&
+                            visualGraphEditor.model.SetInput(nodeGuid, "luaFunction", insertion.luaFunction);
+                        if (added) visualGraphEditor.model.CommitTransaction();
+                        else visualGraphEditor.model.CancelTransaction();
+                        showVisualScriptingWindow = true;
+                        visualGraphEditor.requestFocus = true;
+                    }
+                }
                 const bool removeEvent = ImGui::Button("Remove Event");
                 ImGui::PopID();
                 if (removeEvent)
@@ -6171,6 +6592,10 @@ void Editor::DrawAssetsPanel()
         ImGui::Text("Select type of asset to import:");
         ImGui::Separator();
         static int selectedType = -1;
+        static MiniEngine::AssetImportPreview pendingImportPreview;
+        static std::string pendingImportPath;
+        static int pendingImportType = -1;
+        static char importDestination[260] = "Assets";
 
         if (ImGui::Button("Model", ImVec2(150, 30))) selectedType = 0;
         if (ImGui::Button("Texture", ImVec2(150, 30))) selectedType = 1;
@@ -6208,28 +6633,55 @@ void Editor::DrawAssetsPanel()
                 std::string filePath = ofn.lpstrFile;
                 std::replace(filePath.begin(), filePath.end(), '\\', '/');
 
-                switch (selectedType)
-                {
-                case 0: AssetImporter::ImportModelAsset(filePath); break;
-                case 1: AssetImporter::ImportTexture(filePath); break;
-                case 2: AssetImporter::ImportAudio(filePath); break;
-                }
-
-                if (!AssetImporter::GetLastError().empty())
-                {
-                    EditorConsole::Error(AssetImporter::GetLastError());
-                }
-                else
-                {
-                    RefreshAssetDatabase();
-                }
+                pendingImportPath = std::move(filePath);
+                pendingImportType = selectedType;
+                const char* defaultDestination = selectedType == 0 ? "Assets/Models" :
+                    (selectedType == 1 ? "Assets/Textures" : "Assets/Audio");
+                strncpy_s(importDestination, defaultDestination, sizeof(importDestination) - 1);
+                pendingImportPreview = assetWorkflow.PreviewImport({ pendingImportPath }, importDestination,
+                    { { "Importer", "Default" } });
             }
             selectedType = -1;
-            ImGui::CloseCurrentPopup();
+        }
+
+        if (!pendingImportPreview.files.empty())
+        {
+            ImGui::SeparatorText("Import Preview");
+            ImGui::InputText("Destination", importDestination, IM_ARRAYSIZE(importDestination), ImGuiInputTextFlags_ReadOnly);
+            pendingImportPreview = assetWorkflow.PreviewImport({ pendingImportPath }, importDestination,
+                { { "Importer", "Default" } });
+            for (const auto& file : pendingImportPreview.files)
+            {
+                ImGui::TextWrapped("%s -> %s", file.sourcePath.c_str(), file.destinationPath.c_str());
+                ImGui::TextDisabled("Type %s | %s importer%s", file.type.c_str(), file.settings.at("Importer").c_str(),
+                    file.duplicate ? " | duplicate" : "");
+                if (!file.actionableError.empty())
+                    ImGui::TextColored(EditorTheme::Color(EditorColorRole::Error), "%s", file.actionableError.c_str());
+            }
+            ImGui::BeginDisabled(!pendingImportPreview.valid);
+            if (ImGui::Button("Confirm Import", ImVec2(140, 28)))
+            {
+                switch (pendingImportType)
+                {
+                case 0: AssetImporter::ImportModelAsset(pendingImportPath); break;
+                case 1: AssetImporter::ImportTexture(pendingImportPath); break;
+                case 2: AssetImporter::ImportAudio(pendingImportPath); break;
+                }
+                if (!AssetImporter::GetLastError().empty()) EditorConsole::Error(AssetImporter::GetLastError());
+                else RefreshAssetDatabase();
+                pendingImportPreview = {};
+                pendingImportPath.clear();
+                pendingImportType = -1;
+                ImGui::CloseCurrentPopup();
+            }
+            ImGui::EndDisabled();
         }
 
         if (ImGui::Button("Cancel", ImVec2(100, 25))) {
             selectedType = -1;
+            pendingImportPreview = {};
+            pendingImportPath.clear();
+            pendingImportType = -1;
             ImGui::CloseCurrentPopup();
         }
 
@@ -6240,34 +6692,90 @@ void Editor::DrawAssetsPanel()
 
     static char searchBuf[128] = "";
     ImGui::InputTextWithHint("##SearchAssets", "Search assets...", searchBuf, IM_ARRAYSIZE(searchBuf));
-    static const char* assetFilters[] = { "All Types", "Models", "Textures", "Audio", "Scripts", "Prefabs", "Scenes", "Materials" };
+    static const char* assetFilters[] = { "All Types", "Models", "Textures", "Audio", "Scripts", "Prefabs", "Scenes", "Materials", "LUTs" };
     ImGui::SetNextItemWidth(150.0f);
     ImGui::Combo("##AssetTypeFilter", &assetTypeFilter, assetFilters, IM_ARRAYSIZE(assetFilters));
     ImGui::SameLine();
     if (ImGui::Button(assetListView ? "Grid View" : "List View")) assetListView = !assetListView;
+    ImGui::Checkbox("Favorites", &assetFavoritesOnly);
+    ImGui::SameLine();
+    ImGui::Checkbox("Recents", &assetRecentsOnly);
+    ImGui::SameLine();
+    ImGui::SetNextItemWidth(150.0f);
+    ImGui::InputTextWithHint("##AssetTag", "Tag facet...", assetTagFilter, IM_ARRAYSIZE(assetTagFilter));
+
+    MiniEngine::AssetBrowserQuery browserQuery;
+    browserQuery.text = searchBuf;
+    browserQuery.favoritesOnly = assetFavoritesOnly;
+    browserQuery.recentsOnly = assetRecentsOnly;
+    if (assetTypeFilter > 0)
+        browserQuery.types.push_back(assetDB.AssetTypeToString(static_cast<AssetType>(assetTypeFilter)));
+    if (assetTagFilter[0] != 0) browserQuery.tags.emplace_back(assetTagFilter);
+
+    ImGui::SetNextItemWidth(180.0f);
+    ImGui::InputTextWithHint("##CollectionName", "Saved collection name...", assetCollectionName, IM_ARRAYSIZE(assetCollectionName));
+    ImGui::SameLine();
+    if (ImGui::Button("Save Collection") && assetCollectionName[0] != 0)
+    {
+        assetWorkflow.SaveCollection(assetCollectionName, browserQuery);
+        SaveAssetBrowserPreferences();
+        assetCollectionName[0] = 0;
+    }
+    if (!assetWorkflow.SavedCollections().empty())
+    {
+        ImGui::SameLine();
+        if (ImGui::BeginCombo("##SavedCollections", "Open Collection"))
+        {
+            for (const auto& [name, saved] : assetWorkflow.SavedCollections())
+            {
+                if (ImGui::Selectable(name.c_str()))
+                {
+                    strncpy_s(searchBuf, saved.text.c_str(), sizeof(searchBuf) - 1);
+                    assetFavoritesOnly = saved.favoritesOnly;
+                    assetRecentsOnly = saved.recentsOnly;
+                    assetTypeFilter = 0;
+                    if (!saved.types.empty())
+                        for (int index = 1; index < IM_ARRAYSIZE(assetFilters); ++index)
+                            if (saved.types.front() == assetDB.AssetTypeToString(static_cast<AssetType>(index))) assetTypeFilter = index;
+                    assetTagFilter[0] = 0;
+                    if (!saved.tags.empty()) strncpy_s(assetTagFilter, saved.tags.front().c_str(), sizeof(assetTagFilter) - 1);
+                }
+            }
+            ImGui::EndCombo();
+        }
+    }
     ImGui::Separator();
 
-    std::string query = searchBuf;
-    std::transform(query.begin(), query.end(), query.begin(), ::tolower);
-
-
-    // --- Grid of Assets ---
+    // --- Virtualized grid/list of assets ---
     const float assetCardWidth = assetListView ? std::max(240.0f, ImGui::GetContentRegionAvail().x) : 104.0f;
     const float assetCardHeight = assetListView ? 82.0f : 124.0f;
     const float assetStride = assetCardWidth + ImGui::GetStyle().ItemSpacing.x;
     const int itemsPerRow = std::max(1, static_cast<int>(ImGui::GetContentRegionAvail().x / assetStride));
-    int itemCount = 0;
+    const auto visibleIds = assetWorkflow.Search(browserQuery, 0, 0);
+    std::unordered_map<std::string, AssetInfo*> assetsById;
+    assetsById.reserve(assets.size());
+    for (auto& asset : assets)
+        assetsById.emplace(asset.guid.empty() ? asset.path : asset.guid, &asset);
+    std::vector<AssetInfo*> visibleAssets;
+    visibleAssets.reserve(visibleIds.size());
+    for (const auto& id : visibleIds)
+        if (const auto found = assetsById.find(id); found != assetsById.end()) visibleAssets.push_back(found->second);
+    ImGui::TextDisabled("%zu matching asset(s); only visible rows are submitted.", visibleAssets.size());
 
-    for (auto& a : assets)
+    const int visibleRowCount = static_cast<int>((visibleAssets.size() + static_cast<std::size_t>(itemsPerRow) - 1) /
+        static_cast<std::size_t>(itemsPerRow));
+    ImGuiListClipper assetClipper;
+    assetClipper.Begin(visibleRowCount, assetCardHeight + ImGui::GetStyle().ItemSpacing.y);
+    while (assetClipper.Step())
     {
-        std::string nameLower = a.name;
-        std::transform(nameLower.begin(), nameLower.end(), nameLower.begin(), ::tolower);
-        if (!query.empty() && nameLower.find(query) == std::string::npos)
+        for (int row = assetClipper.DisplayStart; row < assetClipper.DisplayEnd; ++row)
         {
-            continue;
-        }
-        const int typeIndex = static_cast<int>(a.type);
-        if (assetTypeFilter > 0 && typeIndex != assetTypeFilter) continue;
+            for (int column = 0; column < itemsPerRow; ++column)
+            {
+                const std::size_t visibleIndex = static_cast<std::size_t>(row * itemsPerRow + column);
+                if (visibleIndex >= visibleAssets.size()) break;
+                auto& a = *visibleAssets[visibleIndex];
+                const std::string workflowId = a.guid.empty() ? a.path : a.guid;
 
         ImGui::PushID(a.path.c_str());
         ImGui::BeginChild("AssetCard", ImVec2(assetCardWidth, assetCardHeight), true);
@@ -6296,7 +6804,11 @@ void Editor::DrawAssetsPanel()
             ImGui::Button("?", ImVec2(64, 64));
 
         if (ImGui::IsItemClicked())
+        {
             selectedAsset = &a;
+            assetWorkflow.MarkOpened(workflowId, ++assetOpenSequence);
+            SaveAssetBrowserPreferences();
+        }
 
         if (const char* payloadType = GetPayloadType(a.type); payloadType != nullptr &&
             ImGui::BeginDragDropSource(ImGuiDragDropFlags_SourceAllowNullID))
@@ -6331,8 +6843,22 @@ void Editor::DrawAssetsPanel()
         ImGui::EndChild();
         ImGui::PopID();
 
-        if (++itemCount % itemsPerRow != 0)
+                if (column + 1 < itemsPerRow && visibleIndex + 1 < visibleAssets.size()) ImGui::SameLine();
+            }
+        }
+    }
+
+    if (ImGui::TreeNode("Asset Dependency Health"))
+    {
+        const auto issues = assetWorkflow.ValidateDependencies();
+        if (issues.empty()) DrawStatusPill("No missing or cyclic dependencies.", EditorTheme::Color(EditorColorRole::Success));
+        for (const auto& issue : issues)
+        {
+            ImGui::TextColored(EditorTheme::Color(EditorColorRole::Warning), "%s", issue.code.c_str());
             ImGui::SameLine();
+            ImGui::TextWrapped("%s", issue.message.c_str());
+        }
+        ImGui::TreePop();
     }
 
     if (selectedAsset != nullptr)
@@ -6343,6 +6869,43 @@ void Editor::DrawAssetsPanel()
         ImGui::Separator();
         ImGui::TextWrapped("%s", selectedAsset->name.c_str());
         DrawMutedWrapped(selectedAsset->path.c_str());
+        const std::string selectedWorkflowId = selectedAsset->guid.empty() ? selectedAsset->path : selectedAsset->guid;
+        if (const auto* workflowAsset = assetWorkflow.Find(selectedWorkflowId))
+        {
+            bool favorite = workflowAsset->favorite;
+            if (ImGui::Checkbox("Favorite", &favorite))
+            {
+                assetWorkflow.SetFavorite(selectedWorkflowId, favorite);
+                SaveAssetBrowserPreferences();
+            }
+            if (!workflowAsset->tags.empty())
+            {
+                ImGui::SameLine();
+                ImGui::TextDisabled("Tags: %s", workflowAsset->tags.front().c_str());
+            }
+            static char newAssetTag[64] = "";
+            ImGui::SetNextItemWidth(150.0f);
+            ImGui::InputTextWithHint("##NewAssetTag", "Add tag...", newAssetTag, IM_ARRAYSIZE(newAssetTag));
+            ImGui::SameLine();
+            if (ImGui::Button("Add Tag") && newAssetTag[0] != 0)
+            {
+                auto tags = workflowAsset->tags;
+                tags.emplace_back(newAssetTag);
+                assetWorkflow.SetTags(selectedWorkflowId, std::move(tags));
+                SaveAssetBrowserPreferences();
+                newAssetTag[0] = 0;
+            }
+            if (ImGui::TreeNode("Why Included In Package"))
+            {
+                MiniEngine::AssetBrowserQuery rootQuery;
+                rootQuery.types = { "Scene" };
+                const auto roots = assetWorkflow.Search(rootQuery, 0, 0);
+                const auto reason = assetWorkflow.WhyIncluded(selectedWorkflowId, roots);
+                ImGui::TextWrapped("%s", reason.explanation.c_str());
+                for (const auto& item : reason.chain) ImGui::BulletText("%s", item.c_str());
+                ImGui::TreePop();
+            }
+        }
         if (!selectedAsset->guid.empty())
         {
             ImGui::Text("GUID: %s", selectedAsset->guid.c_str());
@@ -6711,59 +7274,98 @@ void Editor::TogglePlayMode()
 
 void Editor::EnterPlayMode()
 {
-    if (!scriptSystem)
+    if (!scriptSystem || !ProjectManager::HasActiveProject())
     {
-        std::cerr << "[Editor] ScriptSystem pointer is NULL\n";
+        EditorConsole::Error("[Play] Script system or active project is unavailable.");
         return;
     }
 
-    inputSystem->SetGameplayEnabled(true);
+    const auto& project = ProjectManager::GetActive();
+    const std::filesystem::path playRoot = project.rootPath / ".mini" / "play";
+    std::error_code error;
+    std::filesystem::create_directories(playRoot, error);
+    if (error)
+    {
+        EditorConsole::Error("[Play] Could not create the project-relative play session: " + error.message());
+        return;
+    }
 
-    SaveActiveScene();
+    playEditSnapshotPath = playRoot / "edit_snapshot.scene";
+    playRuntimeSnapshotPath = playRoot / "runtime_snapshot.scene";
+    SceneSerializer::Save(playEditSnapshotPath.string(), *entityMgr, *compMgr, meta);
+    std::ifstream editInput(playEditSnapshotPath, std::ios::binary);
+    const nlohmann::json editSnapshot = nlohmann::json::parse(editInput, nullptr, false);
+    if (editSnapshot.is_discarded())
+    {
+        EditorConsole::Error("[Play] The isolated edit snapshot could not be read.");
+        return;
+    }
 
-    // 1. Save editor scene to memory (or temp file)
-    SceneSerializer::Save("__temp_play_scene.scene", *entityMgr, *compMgr, meta);
+    const std::string scenePath = std::filesystem::relative(
+        project.scenePath, project.rootPath, error).generic_string();
+    if (error || scenePath.empty())
+    {
+        EditorConsole::Error("[Play] Active scene is not contained by the active project.");
+        return;
+    }
 
-    // 2. Clear current ECS
+    playModeWorkflow.Begin(project.runtimeIdentifier, scenePath, editSnapshot);
+    playModeWorkflow.AppendTimelineEvent({
+        0, 0.0, "World", "Lifecycle", "Entered play mode",
+        "Editor/PlayMode", {}, 0
+    });
+
     entityMgr->Clear();
     compMgr->Clear();
     meta.Clear();
-
-    // 3. Load the temp scene as runtime state
-    SceneSerializer::Load("__temp_play_scene.scene", *entityMgr, *compMgr, meta);
-
+    SceneSerializer::Load(playEditSnapshotPath.string(), *entityMgr, *compMgr, meta);
+    inputSystem->SetGameplayEnabled(true);
     engineMode = EngineMode::Play;
+    panelRegistry.SetOpen("play-mode", true);
 
     int scriptCount = 0;
-    std::cout << std::filesystem::current_path() << "\n";
-
-
     for (EntityID id = 0; id < entityMgr->GetMaxEntities(); ++id)
     {
-        Entity e = entityMgr->GetEntity(id);
-        if (!entityMgr->IsAlive(e)) continue;
-        if (compMgr->HasComponent<ScriptComponent>(e))
-            scriptCount++;
+        const Entity entity = entityMgr->GetEntity(id);
+        if (!entityMgr->IsAlive(entity) || !compMgr->HasComponent<ScriptComponent>(entity)) continue;
+        ++scriptCount;
+        auto& script = compMgr->GetComponent<ScriptComponent>(entity);
+        if (!script.ScriptPath.empty()) scriptSystem->LoadScript(script);
     }
-
-    std::cout << "[ScriptSystem] Script components found: "
-        << scriptCount << "\n";
-
-    for (EntityID id = 0; id < entityMgr->GetMaxEntities(); ++id)
-    {
-        Entity e = entityMgr->GetEntity(id);
-        if (!entityMgr->IsAlive(e)) continue;
-        if (!compMgr->HasComponent<ScriptComponent>(e)) continue;
-
-        auto& sc = compMgr->GetComponent<ScriptComponent>(e);
-
-        if (!sc.ScriptPath.empty())
-            scriptSystem->LoadScript(sc);
-    }
+    EditorConsole::Log("[Play] Isolated runtime started with " + std::to_string(scriptCount) + " scripts.");
 }
 
 void Editor::ExitPlayMode()
 {
+    if (engineMode != EngineMode::Play ||
+        playModeWorkflow.State() == MiniEngine::PlaySessionState::Stopping)
+        return;
+
+    SceneSerializer::Save(playRuntimeSnapshotPath.string(), *entityMgr, *compMgr, meta);
+    std::ifstream runtimeInput(playRuntimeSnapshotPath, std::ios::binary);
+    const nlohmann::json runtimeSnapshot = nlohmann::json::parse(runtimeInput, nullptr, false);
+    if (runtimeSnapshot.is_discarded())
+    {
+        EditorConsole::Error("[Play] Runtime snapshot could not be captured; changes will not be applied.");
+        playChangePolicy = MiniEngine::PlayChangePolicy::Discard;
+    }
+    playModeWorkflow.AppendTimelineEvent({
+        0, 0.0, "World", "Lifecycle", "Stop requested",
+        "Editor/PlayMode", {}, 0
+    });
+    playModeWorkflow.RequestStop(
+        playChangePolicy,
+        runtimeSnapshot.is_discarded() ? playModeWorkflow.EditSnapshot() : runtimeSnapshot);
+    inputSystem->SetGameplayEnabled(false);
+    panelRegistry.SetOpen("play-mode", true);
+}
+
+void Editor::FinalizePlayModeStop(const MiniEngine::PlayChangePolicy policy)
+{
+    if (!ProjectManager::HasActiveProject() ||
+        playModeWorkflow.State() != MiniEngine::PlaySessionState::Stopping)
+        return;
+
     if (scriptSystem != nullptr)
     {
         for (EntityID id = 0; id < entityMgr->GetMaxEntities(); ++id)
@@ -6775,27 +7377,59 @@ void Editor::ExitPlayMode()
         scriptSystem->FlushDeferredMutations();
     }
 
-    // Clear runtime state
+    const auto& project = ProjectManager::GetActive();
+    std::filesystem::path reloadPath = playEditSnapshotPath;
+    if (policy == MiniEngine::PlayChangePolicy::ApplySelected)
+    {
+        std::error_code error;
+        const std::string scenePath = std::filesystem::relative(
+            project.scenePath, project.rootPath, error).generic_string();
+        const auto boundary = error
+            ? Result<void>::Failure({ EngineErrorCode::InvalidArgument,
+                "Active scene is outside the project", error.message(), project.scenePath.string() })
+            : playModeWorkflow.ValidateApplyBoundary(project.runtimeIdentifier, scenePath);
+        if (!boundary)
+        {
+            EditorConsole::Error("[Play] Apply blocked: " + boundary.Error().message + " " + boundary.Error().context);
+        }
+        else
+        {
+            const nlohmann::json applied = playModeWorkflow.BuildAppliedSnapshot();
+            const bool snapshotSaved = AtomicJsonFile::Save(playEditSnapshotPath, applied, 2);
+            const bool projectSaved = AtomicJsonFile::Save(project.scenePath, applied, 2);
+            if (snapshotSaved && projectSaved)
+            {
+                statusText = "Applied selected play-mode changes";
+                sceneDirty = false;
+            }
+            else
+            {
+                EditorConsole::Error("[Play] Could not atomically apply the selected changes.");
+            }
+        }
+    }
+    else if (policy == MiniEngine::PlayChangePolicy::KeepSnapshot)
+    {
+        statusText = "Kept runtime snapshot at .mini/play/runtime_snapshot.scene";
+    }
+    else
+    {
+        std::error_code ignored;
+        std::filesystem::remove(playRuntimeSnapshotPath, ignored);
+        statusText = "Discarded play-mode changes";
+    }
+
     entityMgr->Clear();
     compMgr->Clear();
     meta.Clear();
-
-    const auto& project = ProjectManager::GetActive();
-
-    // Reload editor scene
-    SceneSerializer::Load(
-        project.scenePath.string(),
-        *entityMgr,
-        *compMgr,
-        meta
-    );
+    SceneSerializer::Load(reloadPath.string(), *entityMgr, *compMgr, meta);
     EnsureDefaultDirectionalLight();
     ResetSceneHistory("Exited play mode");
-
-	inputSystem->SetGameplayEnabled(false);
+    inputSystem->SetGameplayEnabled(false);
     engineMode = EngineMode::Editor;
+    playModeWorkflow.CompleteStop();
+    statusTimer = 3.0f;
 }
-
 void Editor::CreateLuaScript(const std::string& scriptName, ScriptTemplate templateType)
 {
     if (!ProjectManager::HasActiveProject())
@@ -6923,6 +7557,24 @@ int Editor::FindOrOpenScript(const std::string& path)
 void Editor::DrawScriptEditor()
 {
     ImGui::Begin("Script Editor");
+    auto syncLuaAuthoring = [this](const OpenScript& script)
+    {
+        std::filesystem::path logicalPath = std::filesystem::path("Assets") / "Scripts" /
+            std::filesystem::path(script.path).filename();
+        if (ProjectManager::HasActiveProject())
+        {
+            std::error_code ec;
+            const auto candidate = std::filesystem::relative(script.path, ProjectManager::GetActive().rootPath, ec);
+            if (!ec && !candidate.empty() && !candidate.is_absolute() &&
+                candidate.generic_string().rfind("..", 0) != 0) logicalPath = candidate;
+        }
+        if (luaAuthoringWorkspace.ProjectRelativePath() == logicalPath.generic_string() &&
+            luaAuthoringWorkspace.Text() == script.contents) return;
+        std::string error;
+        if (!luaAuthoringWorkspace.Open(logicalPath, script.contents, error))
+            EditorConsole::Warn("[Lua Authoring] " + error);
+    };
+
 
     if (scriptJump.pending)
     {
@@ -6991,6 +7643,7 @@ void Editor::DrawScriptEditor()
             if (ImGui::BeginTabItem(tabName.c_str(), &open))
             {
                 activeScriptIndex = i;
+                syncLuaAuthoring(script);
 
                 // Ctrl+S
                 if (ImGui::GetIO().KeyCtrl &&
@@ -7040,6 +7693,7 @@ void Editor::DrawScriptEditor()
                     }
                     script.contents = script.buffer.data();
                     script.dirty = true;
+                    syncLuaAuthoring(script);
 
                     //  REALTIME VALIDATION
                     std::string error;
@@ -7052,40 +7706,24 @@ void Editor::DrawScriptEditor()
                     script.lastError = error;
                 }
 
-                int cursor = scriptCursorPos;
-                std::string line =
-                    GetCurrentLine(script.buffer.data(), cursor);
-
                 if (ImGui::IsItemActive())
                 {
 
-                    const auto& api = GetScriptAPI();
-
-                    for (const auto& category : api)
+                    const auto completions = luaAuthoringWorkspace.Complete(
+                        static_cast<std::size_t>(std::max(0, scriptCursorPos)));
+                    if (!completions.empty())
                     {
-                        if (line.find(category.name + ".") != std::string::npos)
+                        ImGui::BeginTooltip();
+                        ImGui::TextDisabled("API completion - type to filter, keyboard focus stays in the editor");
+                        ImGui::Separator();
+                        const std::size_t visible = std::min<std::size_t>(completions.size(), 8);
+                        for (std::size_t completionIndex = 0; completionIndex < visible; ++completionIndex)
                         {
-                            ImGui::BeginTooltip();
-                            ImGui::Text("%s API", category.name.c_str());
-                            ImGui::Separator();
-
-                            for (const auto& fn : category.functions)
-                            {
-                                ImGui::Text("%s", fn.signature.c_str());
-                                ImGui::TextDisabled("%s", fn.description.c_str());
-                                if (!fn.example.empty())
-                                {
-                                    ImGui::TextColored(
-                                        ImVec4(0.65f, 0.85f, 1.0f, 1.0f),
-                                        "Example: %s",
-                                        fn.example.c_str());
-                                }
-                                ImGui::Separator();
-                            }
-
-                            ImGui::EndTooltip();
-                            break;
+                            const auto& completion = completions[completionIndex];
+                            ImGui::TextUnformatted(completion.signature.c_str());
+                            ImGui::TextDisabled("%s", completion.documentation.c_str());
                         }
+                        ImGui::EndTooltip();
                     }
                 }
 

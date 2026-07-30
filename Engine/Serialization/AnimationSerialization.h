@@ -1,6 +1,7 @@
 #pragma once
 
 #include <nlohmann/json.hpp>
+#include <algorithm>
 #include "../Components/AnimationComponent.h"
 
 namespace AnimationSerialization
@@ -53,12 +54,14 @@ namespace AnimationSerialization
     {
         nlohmann::json states = nlohmann::json::array();
         for (const auto& state : animation.states)
-            states.push_back({{"name", state.name}, {"loop", state.loop}, {"speed", state.speed}, {"clip", WriteClip(state.clip)}});
+            states.push_back({{"name", state.name}, {"loop", state.loop}, {"speed", state.speed},
+                {"trimStart", state.trimStart}, {"trimEnd", state.trimEnd}, {"clip", WriteClip(state.clip)}});
         nlohmann::json transitions = nlohmann::json::array();
         for (const auto& transition : animation.transitions)
             transitions.push_back({{"from", transition.fromState}, {"to", transition.toState},
                 {"parameter", transition.parameter}, {"threshold", transition.threshold},
-                {"crossFadeSeconds", transition.crossFadeSeconds}, {"greaterOrEqual", transition.greaterOrEqual}});
+                {"crossFadeSeconds", transition.crossFadeSeconds}, {"greaterOrEqual", transition.greaterOrEqual},
+                {"priority", transition.priority}, {"canInterrupt", transition.canInterrupt}});
         nlohmann::json parameters = nlohmann::json::object();
         for (const auto& [name, value] : animation.parameters) parameters[name] = value;
         return {{"states", std::move(states)}, {"transitions", std::move(transitions)},
@@ -85,7 +88,9 @@ namespace AnimationSerialization
                 if (!value.is_object()) continue;
                 AnimationState state; state.name = value.value("name", std::string{});
                 state.loop = value.value("loop", state.loop); state.speed = value.value("speed", state.speed);
+                state.trimStart = value.value("trimStart", state.trimStart);
                 if (value.contains("clip")) ReadClip(value["clip"], state.clip);
+                state.trimEnd = value.value("trimEnd", state.clip.duration);
                 animation.states.push_back(std::move(state));
             }
         }
@@ -100,8 +105,18 @@ namespace AnimationSerialization
                 transition.parameter = value.value("parameter", std::string{}); transition.threshold = value.value("threshold", transition.threshold);
                 transition.crossFadeSeconds = value.value("crossFadeSeconds", transition.crossFadeSeconds);
                 transition.greaterOrEqual = value.value("greaterOrEqual", transition.greaterOrEqual);
+                transition.priority = value.value("priority", transition.priority);
+                transition.canInterrupt = value.value("canInterrupt", transition.canInterrupt);
                 animation.transitions.push_back(std::move(transition));
             }
+        }
+        const auto activeState = std::find_if(animation.states.begin(), animation.states.end(),
+            [&](const auto& state) { return state.name == animation.currentState; });
+        if (activeState != animation.states.end())
+        {
+            animation.playbackStart = std::clamp(activeState->trimStart, 0.0f, activeState->clip.duration);
+            animation.playbackEnd = activeState->trimEnd > animation.playbackStart ?
+                std::min(activeState->trimEnd, activeState->clip.duration) : activeState->clip.duration;
         }
     }
 }

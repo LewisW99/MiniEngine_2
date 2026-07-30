@@ -26,6 +26,18 @@
     <ClCompile Include="Phase15To17Tests.cpp"><Filter>Source Files</Filter></ClCompile>
     <ClCompile Include="Phase18To20Tests.cpp"><Filter>Source Files</Filter></ClCompile>
     <ClCompile Include="Phase22Tests.cpp"><Filter>Source Files</Filter></ClCompile>
+    <ClCompile Include="Phase23Tests.cpp"><Filter>Source Files</Filter></ClCompile>
+    <ClCompile Include="Phase24Tests.cpp"><Filter>Source Files</Filter></ClCompile>
+    <ClCompile Include="Phase25Tests.cpp"><Filter>Source Files</Filter></ClCompile>
+    <ClCompile Include="Phase26Tests.cpp"><Filter>Source Files</Filter></ClCompile>
+    <ClCompile Include="Phase27Tests.cpp"><Filter>Source Files</Filter></ClCompile>
+    <ClCompile Include="Phase28Tests.cpp"><Filter>Source Files</Filter></ClCompile>
+    <ClCompile Include="Phase29Tests.cpp"><Filter>Source Files</Filter></ClCompile>
+    <ClCompile Include="Phase30Tests.cpp"><Filter>Source Files</Filter></ClCompile>
+    <ClCompile Include="Phase31Tests.cpp"><Filter>Source Files</Filter></ClCompile>
+    <ClCompile Include="Phase32Tests.cpp"><Filter>Source Files</Filter></ClCompile>
+    <ClCompile Include="Phase33Tests.cpp"><Filter>Source Files</Filter></ClCompile>
+    <ClCompile Include="Phase34Tests.cpp"><Filter>Source Files</Filter></ClCompile>
     <ClCompile Include="TestHarness.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
@@ -42,6 +54,18 @@
     <ClInclude Include="Phase15To17Tests.h"><Filter>Header Files</Filter></ClInclude>
     <ClInclude Include="Phase18To20Tests.h"><Filter>Header Files</Filter></ClInclude>
     <ClInclude Include="Phase22Tests.h"><Filter>Header Files</Filter></ClInclude>
+    <ClInclude Include="Phase23Tests.h"><Filter>Header Files</Filter></ClInclude>
+    <ClInclude Include="Phase24Tests.h"><Filter>Header Files</Filter></ClInclude>
+    <ClInclude Include="Phase25Tests.h"><Filter>Header Files</Filter></ClInclude>
+    <ClInclude Include="Phase26Tests.h"><Filter>Header Files</Filter></ClInclude>
+    <ClInclude Include="Phase27Tests.h"><Filter>Header Files</Filter></ClInclude>
+    <ClInclude Include="Phase28Tests.h"><Filter>Header Files</Filter></ClInclude>
+    <ClInclude Include="Phase29Tests.h"><Filter>Header Files</Filter></ClInclude>
+    <ClInclude Include="Phase30Tests.h"><Filter>Header Files</Filter></ClInclude>
+    <ClInclude Include="Phase31Tests.h"><Filter>Header Files</Filter></ClInclude>
+    <ClInclude Include="Phase32Tests.h"><Filter>Header Files</Filter></ClInclude>
+    <ClInclude Include="Phase33Tests.h"><Filter>Header Files</Filter></ClInclude>
+    <ClInclude Include="Phase34Tests.h"><Filter>Header Files</Filter></ClInclude>
     <ClInclude Include="MiniTest.h"><Filter>Header Files</Filter></ClInclude>
     <ClInclude Include="Support\RenderRegression.h"><Filter>Header Files</Filter></ClInclude>
     <ClInclude Include="TestHarness.h">

@@ -27,6 +27,8 @@
     <ClCompile Include="Editor\EditorCommands.cpp"><Filter>Source Files</Filter></ClCompile>
     <ClCompile Include="Editor\EditorShell.cpp"><Filter>Source Files</Filter></ClCompile>
     <ClCompile Include="Editor\EditorPanelCoordinator.cpp"><Filter>Source Files</Filter></ClCompile>
+    <ClCompile Include="Editor\AuthoringWorkflowPanels.cpp"><Filter>Source Files</Filter></ClCompile>
+    <ClCompile Include="Editor\ReleaseWorkflowPanels.cpp"><Filter>Source Files</Filter></ClCompile>
     <ClCompile Include="Editor\EditorSearchIntegration.cpp"><Filter>Source Files</Filter></ClCompile>
     <ClCompile Include="Editor\StartupScreen.cpp">
       <Filter>Source Files</Filter>

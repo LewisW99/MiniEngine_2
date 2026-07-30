@@ -13,6 +13,12 @@ void Editor::InitializeEditorPanels()
     panelRegistry.Register({ "graph-diagnostics", "Graph Diagnostics", "diagnostics", true });
     panelRegistry.Register({ "console", "Console", "diagnostics", true });
     panelRegistry.Register({ "input-debug", "Input Debug", "diagnostics", false });
+    panelRegistry.Register({ "physics-navigation", "Physics & Navigation", "gameplay-authoring", false });
+    panelRegistry.Register({ "media-ui", "Audio, Dialogue & Runtime UI", "gameplay-authoring", false });
+    panelRegistry.Register({ "world-streaming", "World Streaming", "world-authoring", false });
+    panelRegistry.Register({ "play-mode", "Play Mode & Replay", "debugging", true });
+    panelRegistry.Register({ "learning-help", "Learning & Context Help", "learning", false });
+    panelRegistry.Register({ "release-manager", "Release Manager", "packaging", false });
 }
 
 EditorPanelContext Editor::BuildPanelContext()
@@ -50,6 +56,12 @@ void Editor::DrawOwnedPanels(const EditorPanelContext& context)
     DrawCreateScriptPopup();
     if (panelRegistry.IsOpen("console")) DrawConsoleWindow();
     if (panelRegistry.IsOpen("input-debug")) DrawInputDebug(*context.input);
+    if (panelRegistry.IsOpen("physics-navigation")) DrawPhysicsNavigationPanel();
+    if (panelRegistry.IsOpen("media-ui")) DrawMediaUIWorkflowPanel();
+    if (panelRegistry.IsOpen("world-streaming")) DrawWorldStreamingPanel();
+    if (panelRegistry.IsOpen("play-mode")) DrawPlayModePanel();
+    if (panelRegistry.IsOpen("learning-help")) DrawLearningHelpPanel();
+    if (panelRegistry.IsOpen("release-manager")) DrawReleaseManagerPanel();
     DrawEditorPreferences();
     DrawCommandPalette();
     DrawStatusBar();

@@ -179,9 +179,10 @@ namespace
 
     const json* FindFunction(const json& graph, const std::string& name)
     {
-        for (const auto& function : graph.value("functions", json::array()))
+        if (!graph.contains("functions") || !graph["functions"].is_array()) return nullptr;
+        for (const auto& function : graph["functions"])
         {
-            if (function.value("name", "") == name)
+            if (function.is_object() && function.value("name", "") == name)
             {
                 return &function;
             }
@@ -447,28 +448,38 @@ bool VisualGraphRefactor::InlineCall(json& graph, const std::string& callGuid, s
         error = "Selected node is not a function call";
         return false;
     }
-    const std::string functionName = call->value("inputs", json::object()).value("function", "");
-    const json* function = FindFunction(graph, functionName);
-    if (function == nullptr)
+    if (!call->contains("inputs") || !(*call)["inputs"].is_object() || !(*call)["inputs"].contains("function") || !(*call)["inputs"]["function"].is_string())
+    {
+        error = "Function call has no valid function name";
+        return false;
+    }
+    const std::string functionName = (*call)["inputs"]["function"].get<std::string>();
+    const json* functionDefinition = FindFunction(graph, functionName);
+    if (functionDefinition == nullptr || !functionDefinition->is_object())
     {
         error = "Function definition is missing";
         return false;
     }
+    const json function = *functionDefinition;
     const std::string prefix = callGuid + "-inline-";
     std::unordered_map<std::string, std::string> remap;
-    for (const auto& node : function->value("nodes", json::array()))
+    for (const auto& node : function.value("nodes", json::array()))
     {
-        remap[node.value("guid", "")] = prefix + node.value("guid", "");
+        if (!node.is_object() || !node.contains("guid") || !node["guid"].is_string()) { error = "Function contains a malformed node"; return false; }
+        const std::string guid = node["guid"].get<std::string>();
+        remap[guid] = prefix + guid;
     }
     json insertedNodes = json::array();
-    for (auto node : function->value("nodes", json::array()))
+    for (auto node : function.value("nodes", json::array()))
     {
-        node["guid"] = remap[node.value("guid", "")];
+        const std::string originalGuid = node["guid"].get<std::string>();
+        node["guid"] = remap[originalGuid];
         insertedNodes.push_back(std::move(node));
     }
     json insertedLinks = json::array();
-    for (auto link : function->value("links", json::array()))
+    for (auto link : function.value("links", json::array()))
     {
+        if (!link.is_object()) { error = "Function contains a malformed link"; return false; }
         link["guid"] = prefix + link.value("guid", "");
         link["fromNode"] = remap[link.value("fromNode", "")];
         link["toNode"] = remap[link.value("toNode", "")];

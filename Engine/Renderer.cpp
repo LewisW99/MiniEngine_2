@@ -112,9 +112,11 @@ void Renderer::Init()
         throw std::runtime_error("Failed to load shader sources: " + shader.LastDiagnostic());
     }
 
-    if (!debugShader.CompileFiles("debug.vert", "debug.frag"))
+    debugShaderAvailable = debugShader.CompileFiles("debug.vert", "debug.frag");
+    if (!debugShaderAvailable)
     {
-        throw std::runtime_error("Failed to load debugShader sources: " + debugShader.LastDiagnostic());
+        std::cerr << "[Renderer] Optional editor debug shaders are unavailable: "
+            << debugShader.LastDiagnostic() << "\n";
     }
 
     if (!particleShader.CompileFiles("particle.vert", "particle.frag"))
@@ -871,7 +873,7 @@ void Renderer::SetupCamera(const Camera& cam, const bool drawEditorGrid)
     glUniformMatrix4fv(uniforms.viewProj, 1, GL_FALSE, glm::value_ptr(viewProj));
     glUniform3fv(uniforms.cameraPos, 1, glm::value_ptr(cam.position));
 
-    if (drawEditorGrid && editorMode && snapGridVisible)
+    if (drawEditorGrid && editorMode && snapGridVisible && debugShaderAvailable)
     {
         DrawEditorGrid(cam);
     }
@@ -1198,7 +1200,7 @@ void Renderer::DrawPhysicsDebug(const EntityManager& entities,
     const Entity selectedEntity,
     const glm::mat4& viewProj)
 {
-    if (!editorMode || !collisionDebugVisible)
+    if (!editorMode || !collisionDebugVisible || !debugShaderAvailable)
     {
         return;
     }
@@ -1331,7 +1333,7 @@ void Renderer::DrawNavigationDebug(const EntityManager& entities,
     const Entity selectedEntity,
     const glm::mat4& viewProj)
 {
-    if (!editorMode || !navigationDebugVisible)
+    if (!editorMode || !navigationDebugVisible || !debugShaderAvailable)
     {
         return;
     }
@@ -1397,7 +1399,7 @@ void Renderer::DrawLightDebug(const EntityManager& entities,
     const Entity selectedEntity,
     const glm::mat4& viewProj)
 {
-    if (!editorMode || !lightGizmoVisible)
+    if (!editorMode || !lightGizmoVisible || !debugShaderAvailable)
     {
         return;
     }

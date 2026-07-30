@@ -193,6 +193,8 @@
     <ClCompile Include="Editor\EditorCommands.cpp" />
     <ClCompile Include="Editor\EditorShell.cpp" />
     <ClCompile Include="Editor\EditorPanelCoordinator.cpp" />
+    <ClCompile Include="Editor\AuthoringWorkflowPanels.cpp" />
+    <ClCompile Include="Editor\ReleaseWorkflowPanels.cpp" />
     <ClCompile Include="Editor\EditorSearchIntegration.cpp" />
     <ClCompile Include="VisualGraphEditor.cpp" />
     <ClCompile Include="RenderProfileEditor.cpp" />

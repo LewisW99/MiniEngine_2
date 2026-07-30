@@ -206,6 +206,8 @@
     <ClInclude Include="Math\MathTypes.h" />
     <ClInclude Include="pch.h" />
     <ClInclude Include="PhysicsSystem.h" />
+    <ClInclude Include="Physics\PhysicsContracts.h" />
+    <ClInclude Include="Gameplay\MediaUIContracts.h" />
     <ClInclude Include="PrefabSerializer.h" />
     <ClInclude Include="ProjectContext.h" />
     <ClInclude Include="Renderer.h" />
@@ -227,6 +229,7 @@
     <ClInclude Include="Scripting\VisualGraphSemantics.h" />
     <ClInclude Include="Shader.h" />
     <ClInclude Include="Streaming\StreamingManager.h" />
+    <ClInclude Include="Streaming\WorldStreamingContracts.h" />
     <ClInclude Include="Systems\CameraControllerSystem.h" />
     <ClInclude Include="Systems\AudioSystem.h" />
     <ClInclude Include="Systems\PlayerControllerSystem.h" />

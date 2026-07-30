@@ -74,6 +74,18 @@
 #include "Phase15To17Tests.h"
 #include "Phase18To20Tests.h"
 #include "Phase22Tests.h"
+#include "Phase23Tests.h"
+#include "Phase24Tests.h"
+#include "Phase25Tests.h"
+#include "Phase26Tests.h"
+#include "Phase27Tests.h"
+#include "Phase28Tests.h"
+#include "Phase29Tests.h"
+#include "Phase30Tests.h"
+#include "Phase31Tests.h"
+#include "Phase32Tests.h"
+#include "Phase33Tests.h"
+#include "Phase34Tests.h"
 #include "TestHarness.h"
 
 struct TestComponent
@@ -3208,6 +3220,18 @@ std::vector<TestSuite> BuildRegressionSuites()
         { "Universal Search", RunPhase20UniversalSearchTests },
         { "Visual Graph Interaction", RunPhase21VisualGraphInteractionTests },
         { "Visual Graph Semantics", RunPhase22VisualGraphSemanticsTests },
+        { "Lua Authoring", RunPhase23LuaAuthoringTests },
+        { "Scene Workflow", RunPhase24SceneWorkflowTests },
+        { "Prefab Workflow", RunPhase25PrefabWorkflowTests },
+        { "Asset Workflow", RunPhase26AssetWorkflowTests },
+        { "Render Workflow", RunPhase27RenderWorkflowTests },
+        { "Animation Workflow", RunPhase28AnimationWorkflowTests },
+        { "Physics and Navigation Workflow", RunPhase29PhysicsNavigationWorkflowTests },
+        { "Audio Dialogue and Runtime UI Workflow", RunPhase30MediaUIWorkflowTests },
+        { "World Streaming Workflow", RunPhase31WorldStreamingWorkflowTests },
+        { "Play Mode Workflow", RunPhase32PlayModeWorkflowTests },
+        { "Project Learning Workflow", RunPhase33ProjectLearningWorkflowTests },
+        { "Release Manager Workflow", RunPhase34ReleaseManagerWorkflowTests },
         { "Editor", RunEditorDesignSystemTests },
         { "Engine Smoke", RunEngineLifecycleSmokeTest },
         { "Templates", RunTemplateRegressionTests },

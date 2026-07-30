@@ -10,8 +10,8 @@ namespace ComponentSchema
     inline nlohmann::json CurrentVersions()
     {
         return {
-            {"AnimationComponent",3},{"AudioListenerComponent",1},{"AudioSourceComponent",2},
-            {"CameraFollowComponent",1},{"ColliderComponent",2},{"DialogueComponent",1},
+            {"AnimationComponent",4},{"AudioListenerComponent",1},{"AudioSourceComponent",2},
+            {"CameraFollowComponent",1},{"ColliderComponent",2},{"DialogueComponent",2},
             {"EnvironmentComponent",1},{"HierarchyComponent",1},{"LightComponent",2},{"MaterialComponent",1},
             {"MeshComponent",1},{"NavAgentComponent",2},{"NavWaypointComponent",1},
             {"ParticleEffectComponent",1},{"PhysicsComponent",2},{"PlayerControllerComponent",1},

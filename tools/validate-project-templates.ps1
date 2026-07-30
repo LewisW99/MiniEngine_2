@@ -16,6 +16,12 @@ if ([string]::IsNullOrWhiteSpace($ReportPath)) {
 $errors = New-Object System.Collections.Generic.List[string]
 $templates = New-Object System.Collections.Generic.List[object]
 $ids = @{}
+$knownCommandIds = @(
+    "scene.save", "scene.add-entity", "play.toggle", "project.build-settings",
+    "project.health", "project.asset-workflow", "project.render-profiles",
+    "project.media-ui", "project.release-manager", "help.context",
+    "script.new-lua", "script.visual-graph"
+)
 
 function Add-Error {
     param([string]$Message)
@@ -124,6 +130,16 @@ if (-not (Test-Path -LiteralPath $TemplateRoot -PathType Container)) {
             }
         }
 
+        if (-not (Has-Property $template "tutorials")) {
+            Add-Error "Template '$($template.id)' is missing versioned tutorial command references."
+        } else {
+            foreach ($tutorial in @($template.tutorials)) {
+                if (-not (Has-Property $tutorial "commandId") -or $knownCommandIds -notcontains [string]$tutorial.commandId) {
+                    Add-Error "Template '$($template.id)' tutorial references an unknown commandId '$($tutorial.commandId)'."
+                }
+            }
+        }
+
         if (Has-Property $template "onboarding" -and Has-Property $template.onboarding "checklist") {
             $checkIds = @{}
             foreach ($check in @($template.onboarding.checklist)) {
@@ -141,6 +157,9 @@ if (-not (Test-Path -LiteralPath $TemplateRoot -PathType Container)) {
                     if (-not (Has-Property $check $requiredCheck) -or [string]::IsNullOrWhiteSpace([string]$check.$requiredCheck)) {
                         Add-Error "Template '$($template.id)' checklist '$($check.id)' is missing $requiredCheck."
                     }
+                }
+                if (-not (Has-Property $check "commandId") -or $knownCommandIds -notcontains [string]$check.commandId) {
+                    Add-Error "Template '$($template.id)' checklist '$($check.id)' references an unknown commandId '$($check.commandId)'."
                 }
                 if ((Has-Property $check "docs") -and -not (Test-Path -LiteralPath (Join-Path $repo ([string]$check.docs)) -PathType Leaf)) {
                     Add-Error "Template '$($template.id)' checklist '$($check.id)' docs target is missing: $($check.docs)"

@@ -1,7 +1,8 @@
 param(
     [Parameter(Mandatory = $true)][string]$ManifestPath,
     [Parameter(Mandatory = $true)][string]$TrustedPublicKeyPath,
-    [string]$PackageRoot
+    [string]$PackageRoot,
+    [string]$VerificationReceiptPath
 )
 
 $ErrorActionPreference = "Stop"
@@ -40,4 +41,21 @@ if (-not [string]::IsNullOrWhiteSpace($PackageRoot)) {
     if ($actual -ne [string]$document.payload.packageManifestSha256) { throw "Signed package manifest hash mismatch." }
 }
 
+if ([string]::IsNullOrWhiteSpace($VerificationReceiptPath)) {
+    $VerificationReceiptPath = [System.IO.Path]::Combine(
+        [System.IO.Path]::GetDirectoryName([System.IO.Path]::GetFullPath($ManifestPath)),
+        [System.IO.Path]::GetFileNameWithoutExtension($ManifestPath) + ".verification.json")
+}
+$receipt = [ordered]@{
+    format = "MiniEngineUpdateManifestVerification"
+    version = 1
+    valid = $true
+    buildId = [string]$document.payload.buildId
+    keyId = [string]$document.signature.keyId
+    manifestSha256 = (Get-FileHash -LiteralPath $ManifestPath -Algorithm SHA256).Hash.ToLowerInvariant()
+    verifiedAtUtc = (Get-Date).ToUniversalTime().ToString("o")
+}
+$receipt | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $VerificationReceiptPath -Encoding UTF8
+
 Write-Host "Signed update manifest passed: $($document.payload.buildId)"
+Write-Host "Verification receipt: $VerificationReceiptPath"

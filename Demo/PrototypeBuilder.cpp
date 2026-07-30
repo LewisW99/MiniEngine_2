@@ -658,6 +658,22 @@ namespace
     copyIfExists(executableDir / "MiniEnginePlayer.exe", outputRoot / "MiniEnginePlayer.exe", true);
     copyIfExists(executableDir / "RenderProfiles", outputRoot / "RenderProfiles", true);
     copyIfExists(executableDir / "Shaders", outputRoot / "Shaders", true);
+    if (project.buildProfile.profile == BuildProfile::Release)
+    {
+        for (const auto* debugShaderName : { "debug.vert", "debug.frag" })
+        {
+            ec.clear();
+            const auto debugShaderPath = outputRoot / "Shaders" / debugShaderName;
+            if (std::filesystem::exists(debugShaderPath)) std::filesystem::remove(debugShaderPath, ec);
+            if (ec)
+            {
+                SetError(errorOut, "[Packaging] Could not strip Shipping debug shader " +
+                    debugShaderPath.filename().string() + ": " + ec.message());
+                return false;
+            }
+        }
+        packageReport.push_back("[Packaging] Shipping shader reachability stripped editor debug shaders.");
+    }
     copyIfExists(executableDir / "QualityPresets", outputRoot / "QualityPresets", true);
     copyIfExists(executableDir / "Luts", outputRoot / "Luts", true);
     if (!std::filesystem::exists(gameExePath))

@@ -24,6 +24,24 @@ void Editor::InitializeEditorCommands()
         "project.health", "Project: Health", "Project", { "diagnostics", "validate" }, "", {},
         [this] { showProjectHealthPanel = true; }, 35 });
     commandRegistry.Register(EditorCommand{
+        "project.asset-workflow", "Project: Asset Workflow", "Project", { "dependencies", "cook", "reimport" }, "", {},
+        [this] { panelRegistry.SetOpen("assets", true); }, 34 });
+    commandRegistry.Register(EditorCommand{
+        "project.render-profiles", "Project: Render Profiles", "Project", { "graphics", "retro", "quality" }, "", {},
+        [this] { showRenderProfilesPanel = true; }, 34 });
+    commandRegistry.Register(EditorCommand{
+        "project.media-ui", "Project: Audio, Dialogue & Runtime UI", "Project", { "dialogue", "hud", "audio" }, "", {},
+        [this] { panelRegistry.SetOpen("media-ui", true); }, 34 });
+    commandRegistry.Register(EditorCommand{
+        "project.release-manager", "Project: Release Manager", "Project", { "package", "shipping", "manifest" }, "", {},
+        [this] { panelRegistry.SetOpen("release-manager", true); }, 45 });
+    commandRegistry.Register(EditorCommand{
+        "help.context", "Help: Learning & Context Help", "Help", { "tutorial", "show me", "learn" }, "F1", {},
+        [this] { panelRegistry.SetOpen("learning-help", true); }, 35 });
+    commandRegistry.Register(EditorCommand{
+        "script.visual-graph", "Script: Visual Graph", "Script", { "node", "pin", "blueprint" }, "Ctrl+Alt+V", {},
+        [this] { panelRegistry.SetOpen("visual-scripting", true); visualGraphEditor.requestFocus = true; }, 40 });
+    commandRegistry.Register(EditorCommand{
         "script.new-lua", "Script: New Lua Script", "Script", { "create", "code" }, "", {},
         [this] { requestCreateScriptPopup = true; }, 30 });
     commandRegistry.Register(EditorCommand{

@@ -221,3 +221,17 @@ Phase 13 also adds optional backward-compatible fields for collider body/shape d
 Project buildProfile accepts optional cookReferencedOnly and explicitLooseAssets values. Older projects retain compatible defaults. Development and Shipping packages write MiniEnginePackageManifest version 1; package identity changes whenever a covered payload hash or policy field changes.
 
 Fatal reports now use MiniEngineFatalError version 3. Version 3 changes diagnostic path fields to package-relative or redacted values. Crash reports are evidence artifacts rather than project save data, so old reports remain readable and are not rewritten.
+
+## Prefab schema 2 to 3 (Post-RC Phase 25)
+
+Prefab schema 3 adds explicit `nested` and `overrides` arrays. Each nested entry records a project-relative source and JSON-pointer target; each override records a stable ID, JSON-pointer path, explicit state and deterministic order. Schema 2 documents migrate by adding empty tables, retaining all payload/component data, and writing the original to `<name>.prefab.v2.bak` before atomically publishing version 3. Future versions, dependency cycles, missing sources, conflicted overrides, and invalid targets are rejected before an instance is mutated.
+
+## Animation component version 3 to 4 (Post-RC Phase 28)
+
+Scene and prefab container versions do not change. `componentVersions.AnimationComponent` advances to `4`.
+
+Animation version 4 adds optional state `trimStart`/`trimEnd` and transition `priority`/`canInterrupt` fields. Version-3 documents load with full-duration clips, priority `0`, and interruption enabled, preserving previous playback and first-valid-transition behavior. Newly saved documents persist the authoring fields. Runtime playback bounds, active-transition state, cross-fade timers, preview selection, imported-resource handles, and skinning budget diagnostics remain transient and are reconstructed from the active state.
+
+# Dialogue component schema 1 to 2
+
+Phase 30 adds optional speaker, localizationKey, nextEntryId, eventName, luaFunction, and visualGraphEvent fields to dialogue rows. Schema-1 scenes and prefabs remain valid: missing fields load as empty values and nextEntryId loads as zero (end of branch). Saving writes schema 2.

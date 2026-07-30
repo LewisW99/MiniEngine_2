@@ -132,6 +132,7 @@
     <ClInclude Include="Streaming\StreamingManager.h">
       <Filter>Core\Header Files</Filter>
     </ClInclude>
+    <ClInclude Include="Streaming\WorldStreamingContracts.h"><Filter>Core\Header Files</Filter></ClInclude>
     <ClInclude Include="$(MiniEngineImGuiRoot)\backends\imgui_impl_opengl3.h">
       <Filter>Core\Header Files</Filter>
     </ClInclude>
@@ -174,6 +175,8 @@
     <ClInclude Include="PhysicsSystem.h">
       <Filter>Core\Header Files</Filter>
     </ClInclude>
+    <ClInclude Include="Physics\PhysicsContracts.h"><Filter>Core\Header Files</Filter></ClInclude>
+    <ClInclude Include="Gameplay\MediaUIContracts.h"><Filter>Core\Header Files</Filter></ClInclude>
     <ClInclude Include="PrefabSerializer.h">
       <Filter>Core\Header Files</Filter>
     </ClInclude>

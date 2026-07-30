@@ -24,9 +24,13 @@ public:
         animation.clip = found->clip;
         animation.loop = found->loop;
         animation.speed = found->speed;
-        animation.currentTime = 0.0f;
+        animation.playbackStart = std::clamp(found->trimStart, 0.0f, found->clip.duration);
+        animation.playbackEnd = found->trimEnd > animation.playbackStart
+            ? std::min(found->trimEnd, found->clip.duration) : found->clip.duration;
+        animation.currentTime = animation.playbackStart;
         animation.crossFadeDuration = std::max(crossFadeSeconds, 0.0f);
         animation.crossFadeTime = 0.0f;
+        animation.activeTransitionCanInterrupt = true;
         animation.playing = true;
         for (auto& event : animation.events) event.fired = false;
         return true;
@@ -35,6 +39,13 @@ public:
     static void SetParameter(AnimationComponent& animation, const std::string& name, const float value)
     {
         animation.parameters[name] = value;
+    }
+    static TransformAnimationSample SampleClip(const TransformAnimationClip& clip, const float time,
+        const TransformAnimationSample& fallback = {})
+    {
+        return { Sample(clip.positionKeys, time, fallback.position),
+            Sample(clip.rotationKeys, time, fallback.rotation),
+            Sample(clip.scaleKeys, time, fallback.scale) };
     }
     static void Update(const EntityManager& entities, ComponentManager& components, const float dt)
     {
@@ -55,7 +66,10 @@ public:
                 AssetImporter::ImportSkeletalAnimation(animation.animationAsset, animation.skeleton, animation.skeletalClips);
             }
             EvaluateTransitions(animation);
-            if (!animation.playing || animation.clip.duration <= 0.0f)
+            const float playbackStart = std::clamp(animation.playbackStart, 0.0f, animation.clip.duration);
+            const float playbackEnd = animation.playbackEnd > playbackStart
+                ? std::min(animation.playbackEnd, animation.clip.duration) : animation.clip.duration;
+            if (!animation.playing || playbackEnd <= playbackStart)
             {
                 EvaluateSkeleton(animation);
                 if (animation.bonePalette.empty()) animation.bonePalette.push_back(Mat4::Identity());
@@ -67,24 +81,26 @@ public:
             bool looped = false;
             if (animation.loop)
             {
-                while (animation.currentTime > animation.clip.duration)
+                while (animation.currentTime > playbackEnd)
                 {
-                    animation.currentTime -= animation.clip.duration;
+                    animation.currentTime = playbackStart + (animation.currentTime - playbackEnd);
                     looped = true;
                 }
             }
-            else if (animation.currentTime > animation.clip.duration)
+            else if (animation.currentTime > playbackEnd)
             {
-                animation.currentTime = animation.clip.duration;
+                animation.currentTime = playbackEnd;
                 animation.playing = false;
             }
 
-            DispatchEvents(entity, animation, previousTime, animation.currentTime, looped);
+            DispatchEvents(entity, animation, previousTime, animation.currentTime, playbackStart, playbackEnd, looped);
 
             auto& transform = components.GetComponent<TransformComponent>(entity);
-            Vec3 position = Sample(animation.clip.positionKeys, animation.currentTime, transform.position);
-            Vec3 rotation = Sample(animation.clip.rotationKeys, animation.currentTime, transform.rotation);
-            Vec3 scale = Sample(animation.clip.scaleKeys, animation.currentTime, transform.scale);
+            const auto sampled = SampleClip(animation.clip, animation.currentTime,
+                { transform.position, transform.rotation, transform.scale });
+            Vec3 position = sampled.position;
+            Vec3 rotation = sampled.rotation;
+            Vec3 scale = sampled.scale;
             if (animation.crossFadeDuration > 0.0f && animation.crossFadeTime < animation.crossFadeDuration)
             {
                 animation.crossFadeTime = std::min(animation.crossFadeTime + dt, animation.crossFadeDuration);
@@ -140,14 +156,25 @@ private:
 
     static void EvaluateTransitions(AnimationComponent& animation)
     {
+        if (animation.crossFadeDuration > 0.0f && animation.crossFadeTime < animation.crossFadeDuration &&
+            !animation.activeTransitionCanInterrupt) return;
+        const AnimationTransition* selected = nullptr;
         for (const auto& transition : animation.transitions)
         {
             if (!transition.fromState.empty() && transition.fromState != animation.currentState) continue;
             if (transition.toState == animation.currentState) continue;
+
             const auto parameter = animation.parameters.find(transition.parameter);
             if (parameter == animation.parameters.end()) continue;
-            const bool condition = transition.greaterOrEqual ? parameter->second >= transition.threshold : parameter->second < transition.threshold;
-            if (condition) { Play(animation, transition.toState, transition.crossFadeSeconds); break; }
+            const bool condition = transition.greaterOrEqual ? parameter->second >= transition.threshold :
+                parameter->second < transition.threshold;
+            if (condition && (selected == nullptr || transition.priority > selected->priority)) selected = &transition;
+        }
+        if (selected != nullptr)
+        {
+            const bool canInterrupt = selected->canInterrupt;
+            Play(animation, selected->toState, selected->crossFadeSeconds);
+            animation.activeTransitionCanInterrupt = canInterrupt;
         }
     }
 
@@ -155,13 +182,15 @@ private:
         const float eventTime,
         const float previousTime,
         const float currentTime,
-        const float duration,
+        const float playbackStart,
+        const float playbackEnd,
         const bool looped)
     {
+        if (eventTime < playbackStart || eventTime > playbackEnd) return false;
         if (looped)
         {
-            return (eventTime > previousTime && eventTime <= duration) ||
-                (eventTime >= 0.0f && eventTime <= currentTime);
+            return (eventTime > previousTime && eventTime <= playbackEnd) ||
+                (eventTime >= playbackStart && eventTime <= currentTime);
         }
 
         return eventTime > previousTime && eventTime <= currentTime;
@@ -172,6 +201,8 @@ private:
         AnimationComponent& animation,
         const float previousTime,
         const float currentTime,
+        const float playbackStart,
+        const float playbackEnd,
         const bool looped)
     {
         if (looped)
@@ -185,7 +216,7 @@ private:
         for (auto& event : animation.events)
         {
             if (event.fired ||
-                !CrossedEventTime(event.time, previousTime, currentTime, animation.clip.duration, looped))
+                !CrossedEventTime(event.time, previousTime, currentTime, playbackStart, playbackEnd, looped))
             {
                 continue;
             }

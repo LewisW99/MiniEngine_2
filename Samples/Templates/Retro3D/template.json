@@ -1,0 +1,60 @@
+{
+    "format":  "MiniEngineProjectTemplate",
+    "version":  1,
+    "id":  "retro-3d",
+    "name":  "Retro 3D",
+    "templateVersion":  1,
+    "description":  "A low-resolution Retro PSX project that leaves editor UI and gizmos untouched.",
+    "summary":  "A scalable stylised 3D starter.",
+    "category":  "Rendering",
+    "difficulty":  "Beginner",
+    "estimatedMinutes":  20,
+    "accentColor":  "#e26d5c",
+    "tags":  [
+                 "retro",
+                 "psx",
+                 "low-spec"
+             ],
+    "projectKind":  "3D",
+    "scene":  "Scenes/Main.scene",
+    "docs":  [
+                 "docs/RETRO_PSX_TUTORIAL.md",
+                 "docs/RENDER_PROFILES.md"
+             ],
+    "starterScripts":  [
+                           "../Lua/PlayerController.lua"
+                       ],
+    "tutorials":  [
+                      {
+                          "commandId":  "project.render-profiles"
+                      },
+                      {
+                          "commandId":  "play.toggle"
+                      },
+                      {
+                          "commandId":  "project.release-manager"
+                      }
+                  ],
+    "reactiveStatus":  {
+                           "tool":  "tools/write-onboarding-status.ps1",
+                           "stateFile":  "Config/onboarding.json",
+                           "reportFile":  "Build/Reports/onboarding-status.json"
+                       },
+    "onboarding":  {
+                       "enabledByDefault":  true,
+                       "canBeDisabled":  true,
+                       "style":  "compact-overlay",
+                       "checklist":  [
+                                         {
+                                             "id":  "render_retro",
+                                             "title":  "Inspect Retro 3D",
+                                             "howTo":  "Open Render Profiles and inspect psx-clean.",
+                                             "targetPath":  "Config/settings.json",
+                                             "successSignal":  "The psx-clean profile is selected.",
+                                             "docs":  "docs/RETRO_PSX_TUTORIAL.md",
+                                             "troubleshooting":  "docs/TROUBLESHOOTING.md",
+                                             "commandId":  "project.render-profiles"
+                                         }
+                                     ]
+                   }
+}

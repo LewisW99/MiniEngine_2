@@ -428,7 +428,13 @@ public:
                 {
                     entry["dialogue"]["entries"].push_back({
                         { "id", dialogueEntry.id },
-                        { "text", dialogueEntry.text }
+                        { "text", dialogueEntry.text },
+                        { "speaker", dialogueEntry.speaker },
+                        { "localizationKey", dialogueEntry.localizationKey },
+                        { "nextEntryId", dialogueEntry.nextEntryId },
+                        { "eventName", dialogueEntry.eventName },
+                        { "luaFunction", dialogueEntry.luaFunction },
+                        { "visualGraphEvent", dialogueEntry.visualGraphEvent }
                     });
                 }
             }
@@ -966,6 +972,12 @@ public:
                         DialogueEntry value;
                         value.id = item.value("id", value.id);
                         value.text = item.value("text", std::string{});
+                        value.speaker = item.value("speaker", std::string{});
+                        value.localizationKey = item.value("localizationKey", std::string{});
+                        value.nextEntryId = item.value("nextEntryId", 0);
+                        value.eventName = item.value("eventName", std::string{});
+                        value.luaFunction = item.value("luaFunction", std::string{});
+                        value.visualGraphEvent = item.value("visualGraphEvent", std::string{});
                         dialogue.entries.push_back(value);
                         dialogue.nextEntryId = std::max(dialogue.nextEntryId, value.id + 1);
                     }

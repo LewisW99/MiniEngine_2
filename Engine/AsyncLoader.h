@@ -117,7 +117,10 @@ public:
     }
 
     void SetMemoryBudget(const std::size_t bytes) { std::scoped_lock lock(m_Mutex); m_MemoryBudget = bytes; }
+    void SetMaxConcurrent(const std::size_t count) { std::scoped_lock lock(m_Mutex); m_MaxConcurrent = std::clamp<std::size_t>(count, 1, 64); }
+    std::size_t MemoryBudget() const { std::scoped_lock lock(m_Mutex); return m_MemoryBudget; }
     std::size_t ResidentBytes() const { std::scoped_lock lock(m_Mutex); return m_ResidentBytes; }
+    std::size_t HighWaterBytes() const { std::scoped_lock lock(m_Mutex); return m_HighWaterBytes; }
     std::size_t PendingCount() const
     {
         std::scoped_lock lock(m_Mutex);
@@ -228,6 +231,7 @@ private:
             { record.state=AssetLoadState::Failed; record.error=std::move(completion.error); record.progress=1.0f; continue; }
             m_ResidentBytes -= std::min(m_ResidentBytes, record.data.size());
             record.data=std::move(completion.data); m_ResidentBytes += record.data.size();
+            m_HighWaterBytes = std::max(m_HighWaterBytes, m_ResidentBytes);
             record.state=AssetLoadState::Ready; record.progress=1.0f; record.lastTouch=++m_TouchCounter;
         }
     }
@@ -257,5 +261,5 @@ private:
     std::vector<Completion> m_Completions;
     std::vector<JobHandle> m_Jobs;
     std::uint64_t m_NextId=1, m_Sequence=0, m_TouchCounter=0;
-    std::size_t m_MemoryBudget=0, m_ResidentBytes=0, m_MaxConcurrent=4;
+    std::size_t m_MemoryBudget=0, m_ResidentBytes=0, m_HighWaterBytes=0, m_MaxConcurrent=4;
 };

@@ -2013,3 +2013,108 @@ External evidence still required before RC certification:
 Manual evidence still required:
 
 - Complete the mouse and keyboard editor missions on a real DPI-scaled desktop, including IME composition, drag feel, reduced-motion preference, and sustained interaction with a representative 2,000-node graph. Automated model tests do not fabricate those UI observations.
+
+## Post-RC Phase 22 -- Visual Graph Semantics And Lua Translation (Complete)
+
+- A deterministic graph-wide index covers events, variables, functions, component fields, asset references, and cross-graph calls. Rename preview/apply, extract-to-function, and inline use single editor transactions with stable ID remapping and typed boundaries.
+- Compiler diagnostics cover dead paths, constant/impossible branches, missing lifecycle events, uninitialised values, illegal cycles, and declared instruction budgets. Extracted function calls expand through the existing versioned compiler IR.
+- One-way Lua generation uses stable formatting, collision-free locals, explicit lifecycle functions, shared ScriptApiRegistry metadata, graph/node comments, explicit compatibility shims, and Lua-line-to-node source maps. Unchanged input produces byte-identical output in the versioned conformance tests.
+- The editor provides rename/find-reference preview, extract/inline controls, side-by-side graph/Lua preview, warnings, source-map navigation, confined new-asset export, and a confirmed detach workflow that retains the original graph path. Existing Lua assets are never overwritten.
+
+Manual evidence still required:
+
+- Review generated Lua and the preview/diff at normal and high-DPI scales, exercise source-map navigation using a real Lua runtime error, and confirm the detach workflow on a disposable project. Automated coverage does not claim lossless Lua-to-graph conversion or certify every graph-only compatibility shim as native Lua semantics.
+
+## Post-RC Phase 23 -- Lua Authoring And Debugging Workspace (Complete)
+
+- `LuaAuthoringWorkspace` provides project-relative, versioned diagnostics plus completion, signature text, hover documentation, outline, references, safe API/asset refactor previews, repository formatting/lint policy, and sandbox capability reporting from shared scripting metadata.
+- The Script Editor now synchronizes the active project Lua document and shows focused metadata-backed completion for incomplete member expressions without taking keyboard focus.
+- Conditional breakpoints, watches, locals, call stack, entity context, pause/step/continue commands, instruction budgets, and shutdown rejection have a deterministic editor-side debug session model.
+- Hot reload reports preserve/reset/reject from the serializable `State` contract, while graph/Lua comparisons and generated source maps connect runtime Lua lines back to graph node GUIDs.
+
+## Post-RC Phase 24 -- Scene, Hierarchy, Selection, And Inspector Flow (Complete Foundation)
+
+- `SceneEditingModel` owns typed/saved/paged hierarchy queries, 100,000-entry virtualization, generational selection/history, focus/frame/reveal, lock/hide/isolate state, cycle-safe keep-local/keep-world reparent previews, and ordered undo/redo snapshots.
+- Component add search ranks exact/prefix/category/current-workflow/recent/common matches. Component and batch rename operations expose preview scope before one atomic transaction.
+- Shared component/field metadata drives mixed-value inspection, type/range/unit/asset validation, tooltips, reset, copy/paste, and animation/script affordances. Local/world transform previews reject stale concurrent edits.
+- Scene validation groups empty/duplicate names, stale parents, and cycles into fixable entity issues. Hierarchy destruction explicitly previews selected and descendant scope, rejects stale previews, and restores records and ordering through undo.
+
+## Post-RC Phase 25 -- Prefab, Variant, And Reusable Content Workflow (Complete Foundation)
+
+- `PrefabWorkflow` resolves source/variant inheritance and nested prefabs on temporary documents, rejects cycles/missing sources/future schemas before publication, and applies stable-order overrides with inherited/overridden/added/removed/conflicted states.
+- Field, component, entity, and whole-instance apply/revert scopes are transactional. Three-way source/variant/instance comparison exposes ownership conflicts.
+- Confirmed unpack removes prefab linkage and repairs internal entity references through a stable ID map without partially mutating rejected operations.
+- Schema v3 adds explicit nested and override tables. Migration preview lists changes and publishes through atomic JSON writes only after retaining the original as a version-labelled backup.
+
+Manual evidence still required:
+
+- Exercise completion, hover/signature presentation, breakpoints, watches, hot reload, graph/Lua navigation, hierarchy drag preview, 100,000-row scrolling, multi-edit widgets, prefab comparison, override apply/revert, unpack and migration recovery in the real DPI-scaled editor. Automated model and build evidence does not certify mouse feel, popup layout, runtime debugger hook timing, or every component-specific asset picker.
+
+## Post-RC Phase 26 -- Asset Browser, Import, And Dependency Workflow (Complete)
+
+- `AssetWorkflow` supplies paged searches over 100,000 assets with type, tag, favourite, recent, and saved-collection facets. The Assets panel uses row clipping and project-relative atomic `Config/asset_browser.json` persistence.
+- Thumbnail work is priority ordered, budgeted, cancellable, and deduplicated.
+- The editor presents a confirmable import preview with detected type, destination, settings, duplicates, and actionable errors. Reimport diff models report source, settings, dependency, and cooked-output changes before publication.
+- Forward/reverse dependency traversal, inclusion explanations, missing references, and cycles are explicit. Transactional moves publish through a caller-supplied operation and retain the prior record if publication fails.
+- Quarantine/retry state and bulk-setting dry runs keep failed imports and large edits reviewable rather than silently mutating the asset database.
+
+## Post-RC Phase 27 -- Rendering Authoring And Shipping Reachability (Complete)
+
+- `RenderWorkflow` drives material color-space/fallback presentation, profile cost comparison, shader reachability, per-light budgets, bake preflight/progress/cancellation, post contribution inspection, and real `.cube` LUT before/after samples in existing editor panels.
+- Shader reachability is deterministic and emits package metadata. Release package construction removes editor-only `debug.vert` and `debug.frag`.
+- The runtime treats its debug shader as optional, while all editor-grid, physics, navigation, and light-debug rendering remains guarded behind successful debug-shader creation. Shipping content therefore does not require an editor debug shader.
+
+## Post-RC Phase 28 -- Animation Authoring And Runtime Contract (Complete)
+
+- `AnimationWorkflow` covers clip trim/speed/loop, event markers, root-motion paths, retarget diagnostics, state search, transition authoring, blend-tree weights, runtime snapshots, script/graph event insertion, and tiered skinning budgets.
+- Preview and runtime transform animation use the same `AnimationSystem::SampleClip` sampler and persisted trim bounds. Reimport replaces imported clip/skeleton data while preserving state names, trim/speed/loop, transitions, parameters, events, and root-motion policy.
+- The animation inspector provides state search, trim/root-path controls, transition priority/interruption, blend weights, runtime state, retarget/budget diagnostics, and transactional marker insertion into Lua or an open visual graph. Runtime chooses the highest valid priority and protects a non-interruptible active cross-fade.
+
+Manual evidence still required:
+
+- Exercise the asset, material/lighting/bake, and animation workflow presentation in the real editor at normal and high DPI. Validate thumbnail GPU upload behaviour, material and LUT preview fidelity, real-device lighting/bake cost, skeleton overlays, retarget results on representative production rigs, and long-running animation playback. The deterministic model tests do not fabricate those GPU or UX observations.
+
+## Post-RC Phase 29 -- Physics And Navigation Authoring (Complete)
+
+- Stable generational collider handles and an explicit deterministic-backend capability contract keep future backend replacement isolated.
+- The Physics & Navigation panel provides layer/mask editing, contact/trigger and collider-handle inspection, read-only query previews, fixed-step/interpolation diagnostics, reusable physics-material and character-controller assets, nav source/bounds validation, tile inspection, agent overlays, and blocked-path explanations.
+- All heavy overlay and bake-preview models live in MiniEngineEditor; Runtime exposes only backend, material, controller, and query contracts.
+
+## Post-RC Phase 30 -- Audio, Dialogue, And Runtime UI Workflow (Complete)
+
+- The Audio, Dialogue & Runtime UI panel exposes bus activity and quality budgets, streaming voice pressure, spatial attenuation handles, silent platform fallback diagnostics, localization-aware dialogue validation, shared Lua/visual/engine event search, retained UI hierarchy, navigation order, safe areas, and UI style assets.
+- Dialogue schema 2 persists speaker, localization key, graph links, and Lua/visual event bindings while loading schema-1 content with defaults.
+- Headless tests cover audio lifecycle fallback, dialogue and style serialization, layout/safe-area behavior, event search, and low-end audio/UI budgets.
+
+## Post-RC Phase 31 -- World Streaming And Large-Project Scale (Complete)
+
+- Chunk descriptors now carry spatial bounds, dependencies, asset groups, estimated memory, priority, attempts, and retry state. The editor exposes live async states, cancellation, retry, dependency diagnostics, group budgets, resident/high-water memory, and publication generation state.
+- Streaming concurrency, memory, and background slices resolve from the active quality preset. Cancelled or incomplete generations cannot publish.
+- Deterministic persistent-entity handoff, evidence-driven origin-rebase assessment, and a bounded 100-cycle/256-chunk lifecycle fixture cover scale foundations without prematurely enabling origin rebasing.
+
+Manual evidence still required:
+
+- Validate collider/nav overlays, audio meters and spatial handles, dialogue graph flow, safe-area presentation, and chunk maps in the real DPI-scaled editor.
+- Run representative navmesh geometry, audio devices, localized content, controller navigation, and large-world projects on low-end/reference hardware. Automated contracts do not fabricate device, GPU, UX, or long-duration memory evidence.
+
+## Post-RC Phase 32 -- Play Mode, Debugging, Replay, And Recovery (Complete Foundation)
+
+- Play mode now uses explicit Edit, Playing, Paused, Stepping, Stopping, and Recovering states. Frame/fixed stepping, clamped timescale, and input/event pause gate the real simulation loop.
+- Edit and runtime scenes are isolated under project-relative .mini/play. Stop first captures a runtime snapshot and opens a field diff; Discard, Keep Snapshot, and Apply Selected are explicit. Project/scene mismatches and prefab-owned fields block apply.
+- Replay documents are versioned, deterministically ordered, bounded by event count and bytes, and confined to the project. Timeline events retain entity/component, CPU-zone, and script-line links.
+- Recovery manifests contain only project-relative paths. Restart offers Open Recovered Copy or Keep Project Scene; recovery never writes the project scene without an explicit Save.
+- The automated lifecycle fixture covers 100 enter/pause/step/stop cycles. Reference-machine leak/race certification remains external evidence.
+
+## Post-RC Phase 33 -- Project Creation, Templates, Samples, And Learning (Complete Foundation)
+
+- Project creation checks writable location, native SDK, manifest dependency provider, and the already-created baseline GPU context with actionable recovery text.
+- Versioned Lua, Visual Scripting, Modern 3D, Retro 3D, Dialogue, and Runtime UI templates are available alongside Guided and Blank projects. Template artifacts remain project-relative and exclude generated output.
+- In-editor contextual help is searchable, keyboard-focused, and routes Show Me actions through stable command IDs. Template and onboarding validators reject stale tutorial command IDs.
+- Release CI validates the template catalog and sample fixture before packaging the acceptance project.
+
+## Post-RC Phase 34 -- Cooking, Packaging, And Release Manager UX (Complete Foundation)
+
+- The Release Manager consumes the same deterministic PackageManifest model as package CLI output. Development and Shipping policy, asset dependency errors, debug-DLL/signature blockers, and navigation targets are visible before publication.
+- Every manifest file and project asset receives an inclusion/exclusion explanation. Build-ID diffs cover path, hash, bytes, role, DLL, shader, and cooked-asset changes.
+- Separate symbols, update signature/retained versions/rollback history, reproducible local/CI commands, and an explicit build-ID-isolated external smoke launch are exposed in the editor.
+- Shipping preflight refuses obvious debug runtimes or an invalid update signature policy. Real certificate trust, installer, and clean-machine evidence remain external gates.

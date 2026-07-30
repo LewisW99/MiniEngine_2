@@ -140,6 +140,18 @@
     <ClCompile Include="Phase15To17Tests.cpp" />
     <ClCompile Include="Phase18To20Tests.cpp" />
     <ClCompile Include="Phase22Tests.cpp" />
+    <ClCompile Include="Phase23Tests.cpp" />
+    <ClCompile Include="Phase24Tests.cpp" />
+    <ClCompile Include="Phase25Tests.cpp" />
+    <ClCompile Include="Phase26Tests.cpp" />
+    <ClCompile Include="Phase27Tests.cpp" />
+    <ClCompile Include="Phase28Tests.cpp" />
+    <ClCompile Include="Phase29Tests.cpp" />
+    <ClCompile Include="Phase30Tests.cpp" />
+    <ClCompile Include="Phase31Tests.cpp" />
+    <ClCompile Include="Phase32Tests.cpp" />
+    <ClCompile Include="Phase33Tests.cpp" />
+    <ClCompile Include="Phase34Tests.cpp" />
     <ClCompile Include="TestHarness.cpp" />
   </ItemGroup>
   <ItemGroup>
@@ -158,6 +170,18 @@
     <ClInclude Include="Phase15To17Tests.h" />
     <ClInclude Include="Phase18To20Tests.h" />
     <ClInclude Include="Phase22Tests.h" />
+    <ClInclude Include="Phase23Tests.h" />
+    <ClInclude Include="Phase24Tests.h" />
+    <ClInclude Include="Phase25Tests.h" />
+    <ClInclude Include="Phase26Tests.h" />
+    <ClInclude Include="Phase27Tests.h" />
+    <ClInclude Include="Phase28Tests.h" />
+    <ClInclude Include="Phase29Tests.h" />
+    <ClInclude Include="Phase30Tests.h" />
+    <ClInclude Include="Phase31Tests.h" />
+    <ClInclude Include="Phase32Tests.h" />
+    <ClInclude Include="Phase33Tests.h" />
+    <ClInclude Include="Phase34Tests.h" />
     <ClInclude Include="MiniTest.h" />
     <ClInclude Include="Support\RenderRegression.h" />
     <ClInclude Include="TestHarness.h" />

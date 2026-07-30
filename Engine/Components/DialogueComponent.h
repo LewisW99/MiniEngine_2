@@ -7,6 +7,12 @@ struct DialogueEntry
 {
     int id = 0;
     std::string text;
+    std::string speaker;
+    std::string localizationKey;
+    int nextEntryId = 0;
+    std::string eventName;
+    std::string luaFunction;
+    std::string visualGraphEvent;
 };
 
 struct DialogueComponent

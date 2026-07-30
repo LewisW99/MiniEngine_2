@@ -1668,7 +1668,11 @@ int RunMiniEngine(int argc, char** argv) {
 
     AsyncLoader loader(jobSystem);
     StreamingManager streamer(jobSystem);
-    streamer.SetMemoryBudget(activeQualityBudgets.textureBytes + activeQualityBudgets.meshBytes);
+    const QualityPreset streamingQuality = renderer.GetActiveRenderProfile().quality == RenderQualityTier::Low ? QualityPreset::Low
+        : renderer.GetActiveRenderProfile().quality == RenderQualityTier::High ? QualityPreset::High
+        : renderer.GetActiveRenderProfile().quality == RenderQualityTier::Ultra ? QualityPreset::Ultra
+        : QualityPreset::Balanced;
+    streamer.ConfigureBudget(ResolveStreamingBudget(streamingQuality));
 
     bool running = true;
     bool restartAfterShutdown = false;
@@ -1993,7 +1997,29 @@ int RunMiniEngine(int argc, char** argv) {
         const bool editorPlayMode =
             editor != nullptr && editor->GetEngineMode() == EngineMode::Play;
 
-        inputSystem.SetGameplayEnabled(gameplayActive);
+        const float gameplayDelta = editorPlayMode
+            ? editor->ResolvePlaySimulationDelta(dt)
+            : dt;
+        const bool simulationActive = gameRuntimeMode ||
+            (editorPlayMode && gameplayDelta > 0.0f);
+        const bool deliverGameplayEvents = gameplayActive &&
+            (!editorPlayMode || !editor->ArePlayEventsPaused());
+        inputSystem.SetGameplayEnabled(deliverGameplayEvents);
+
+        static std::uint64_t replayTick = 0;
+        if (simulationActive)
+        {
+            ++replayTick;
+            if (editorPlayMode)
+            {
+                for (const auto& [actionName, action] : inputSystem.GetActions())
+                {
+                    (void)action;
+                    if (inputSystem.Pressed(actionName))
+                        editor->RecordPlayInput(replayTick, actionName, true);
+                }
+            }
+        }
 
         const bool editorCameraActive =
             !gameplayActive &&
@@ -2016,7 +2042,7 @@ int RunMiniEngine(int argc, char** argv) {
                 dt);
         }
 
-        if (gameplayActive)
+        if (simulationActive)
         {
             if (editorPlayMode)
             {
@@ -2028,19 +2054,19 @@ int RunMiniEngine(int argc, char** argv) {
             AnimationSystem::Update(
                 entities,
                 components,
-                dt
+                gameplayDelta
             );
 
             NavigationSystem::Update(
                 entities,
                 components,
-                dt
+                gameplayDelta
             );
 
             PopulationSystem::Update(
                 entities,
                 components,
-                dt
+                gameplayDelta
             );
 
             PlayerControllerSystem::Update(
@@ -2048,26 +2074,26 @@ int RunMiniEngine(int argc, char** argv) {
                 components,
                 inputSystem,
                 camera,
-                dt
+                gameplayDelta
             );
 
             PhysicsSystem::Update(
                 entities,
                 components,
-                dt
+                gameplayDelta
             );
 
             CameraControllerSystem::Update(
                 entities,
                 components,
                 camera,
-                dt
+                gameplayDelta
             );
 
             scriptSystem.BeginFrame();
             static float scriptFixedAccumulator = 0.0f;
             constexpr float scriptFixedStep = 1.0f / 60.0f;
-            scriptFixedAccumulator = std::min(scriptFixedAccumulator + dt, scriptFixedStep * 4.0f);
+            scriptFixedAccumulator = std::min(scriptFixedAccumulator + gameplayDelta, scriptFixedStep * 4.0f);
             while (scriptFixedAccumulator >= scriptFixedStep)
             {
                 for (EntityID id = 0; id < entities.GetMaxEntities(); ++id)
@@ -2083,7 +2109,7 @@ int RunMiniEngine(int argc, char** argv) {
                 const Entity entity = entities.GetEntity(id);
                 if (!entities.IsAlive(entity) || !components.HasComponent<ScriptComponent>(entity)) continue;
                 auto& script = components.GetComponent<ScriptComponent>(entity);
-                scriptSystem.Update(entity, script, dt);
+                scriptSystem.Update(entity, script, gameplayDelta);
                 for (const auto& [actionName, action] : inputSystem.GetActions())
                 {
                     (void)action;

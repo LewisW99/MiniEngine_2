@@ -1,0 +1,60 @@
+{
+    "format":  "MiniEngineProjectTemplate",
+    "version":  1,
+    "id":  "modern-3d",
+    "name":  "Modern 3D",
+    "templateVersion":  1,
+    "description":  "A lit modern-forward project with scalable quality defaults.",
+    "summary":  "A compact contemporary 3D rendering starter.",
+    "category":  "Rendering",
+    "difficulty":  "Beginner",
+    "estimatedMinutes":  20,
+    "accentColor":  "#4ca7e8",
+    "tags":  [
+                 "modern",
+                 "lighting",
+                 "3d"
+             ],
+    "projectKind":  "3D",
+    "scene":  "Scenes/Main.scene",
+    "docs":  [
+                 "docs/RENDER_PROFILES.md",
+                 "docs/RENDERER_BETA.md"
+             ],
+    "starterScripts":  [
+                           "../Lua/PlayerController.lua"
+                       ],
+    "tutorials":  [
+                      {
+                          "commandId":  "project.render-profiles"
+                      },
+                      {
+                          "commandId":  "play.toggle"
+                      },
+                      {
+                          "commandId":  "project.release-manager"
+                      }
+                  ],
+    "reactiveStatus":  {
+                           "tool":  "tools/write-onboarding-status.ps1",
+                           "stateFile":  "Config/onboarding.json",
+                           "reportFile":  "Build/Reports/onboarding-status.json"
+                       },
+    "onboarding":  {
+                       "enabledByDefault":  true,
+                       "canBeDisabled":  true,
+                       "style":  "compact-overlay",
+                       "checklist":  [
+                                         {
+                                             "id":  "render_modern",
+                                             "title":  "Inspect Modern 3D",
+                                             "howTo":  "Open Render Profiles and inspect modern-balanced.",
+                                             "targetPath":  "Config/settings.json",
+                                             "successSignal":  "The modern-balanced profile is selected.",
+                                             "docs":  "docs/RENDER_PROFILES.md",
+                                             "troubleshooting":  "docs/TROUBLESHOOTING.md",
+                                             "commandId":  "project.render-profiles"
+                                         }
+                                     ]
+                   }
+}

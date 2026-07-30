@@ -1,0 +1,60 @@
+{
+    "format":  "MiniEngineProjectTemplate",
+    "version":  1,
+    "id":  "visual-scripting",
+    "name":  "Visual Scripting",
+    "templateVersion":  1,
+    "description":  "A pin-based Begin Play and Tick graph with inspectable Lua translation.",
+    "summary":  "A small node-graph starter for gameplay logic.",
+    "category":  "Scripting",
+    "difficulty":  "Beginner",
+    "estimatedMinutes":  20,
+    "accentColor":  "#8b7cf6",
+    "tags":  [
+                 "visual-scripting",
+                 "nodes",
+                 "lua"
+             ],
+    "projectKind":  "3D",
+    "scene":  "Scenes/Main.scene",
+    "docs":  [
+                 "docs/VISUAL_SCRIPTING_EDITOR.md",
+                 "docs/VISUAL_SCRIPTING_LANGUAGE.md"
+             ],
+    "starterScripts":  [
+
+                       ],
+    "tutorials":  [
+                      {
+                          "commandId":  "script.visual-graph"
+                      },
+                      {
+                          "commandId":  "play.toggle"
+                      },
+                      {
+                          "commandId":  "project.release-manager"
+                      }
+                  ],
+    "reactiveStatus":  {
+                           "tool":  "tools/write-onboarding-status.ps1",
+                           "stateFile":  "Config/onboarding.json",
+                           "reportFile":  "Build/Reports/onboarding-status.json"
+                       },
+    "onboarding":  {
+                       "enabledByDefault":  true,
+                       "canBeDisabled":  true,
+                       "style":  "compact-overlay",
+                       "checklist":  [
+                                         {
+                                             "id":  "open_visual_graph",
+                                             "title":  "Open the starter graph",
+                                             "howTo":  "Open the Visual Scripting window and inspect Begin Play and Tick.",
+                                             "targetPath":  "Assets/Graphs/Starter.visualgraph",
+                                             "successSignal":  "The graph opens without diagnostics.",
+                                             "docs":  "docs/VISUAL_SCRIPTING_EDITOR.md",
+                                             "troubleshooting":  "docs/TROUBLESHOOTING_SCRIPT_ERRORS.md",
+                                             "commandId":  "script.visual-graph"
+                                         }
+                                     ]
+                   }
+}

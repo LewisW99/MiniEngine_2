@@ -1,91 +1,110 @@
 {
-  "format": "MiniEngineProjectTemplate",
-  "version": 1,
-  "id": "guided-first-game",
-  "name": "Guided First Game",
-  "templateVersion": 2,
-  "description": "Optional starter flow for making a tiny C++/Lua MiniEngine game without private guidance.",
-  "summary": "A tiny first-game path with movement, interaction, UI, saving, and packaging.",
-  "category": "Tutorial",
-  "difficulty": "Beginner",
-  "estimatedMinutes": 35,
-  "accentColor": "#f0c43c",
-  "tags": [
-    "first-run",
-    "lua",
-    "retro-psx",
-    "guided"
-  ],
-  "projectKind": "3D",
-  "scene": "Scenes/Main.scene",
-  "tutorial": "docs/FIRST_GAME_TUTORIAL.md",
-  "docs": [
-    "docs/ONBOARDING_FLOW.md",
-    "docs/REACTIVE_ONBOARDING.md",
-    "docs/TEMPLATE_AUTHORING.md",
-    "docs/TROUBLESHOOTING.md"
-  ],
-  "starterScripts": [
-    "../Lua/PlayerController.lua",
-    "../Lua/TriggerInteractable.lua",
-    "../Lua/RuntimeUIPrompt.lua",
-    "../Lua/SaveLoadPoint.lua"
-  ],
-  "reactiveStatus": {
-    "tool": "tools/write-onboarding-status.ps1",
-    "stateFile": "Config/onboarding.json",
-    "reportFile": "Build/Reports/onboarding-status.json"
-  },
-  "onboarding": {
-    "enabledByDefault": true,
-    "canBeDisabled": true,
-    "style": "compact-overlay",
-    "checklist": [
-      {
-        "id": "open_scene",
-        "title": "Open the starter scene",
-        "howTo": "Open Scenes/Main.scene from the project browser and confirm it appears in the scene list.",
-        "targetPath": "Scenes/Main.scene",
-        "successSignal": "Startup scene exists and can be opened.",
-        "docs": "docs/TUTORIAL_CREATE_PROJECT.md",
-        "troubleshooting": "docs/TROUBLESHOOTING.md"
-      },
-      {
-        "id": "move_player",
-        "title": "Move the player",
-        "howTo": "Enter play mode and use the default movement actions.",
-        "targetPath": "Assets/Scripts/PlayerController.lua",
-        "successSignal": "Player movement script exists under Assets/Scripts.",
-        "docs": "docs/FIRST_GAME_TUTORIAL.md",
-        "troubleshooting": "docs/TROUBLESHOOTING_SCRIPT_ERRORS.md"
-      },
-      {
-        "id": "edit_interaction",
-        "title": "Edit one Lua interaction",
-        "howTo": "Open Assets/Scripts/TriggerInteractable.lua and change the printed text or save key.",
-        "targetPath": "Assets/Scripts/TriggerInteractable.lua",
-        "successSignal": "Interactable script exists and can be edited.",
-        "docs": "docs/TUTORIAL_LUA_INTERACTABLE.md",
-        "troubleshooting": "docs/TROUBLESHOOTING_MISSING_SCRIPTS.md"
-      },
-      {
-        "id": "enter_play_mode",
-        "title": "Enter play mode",
-        "howTo": "Press Play, trigger the interactable, and confirm the Script Errors panel stays clean.",
-        "targetPath": "Assets/Scripts/RuntimeUIPrompt.lua",
-        "successSignal": "Runtime UI prompt script exists and the Script Errors panel stays clean.",
-        "docs": "docs/GETTING_STARTED.md",
-        "troubleshooting": "docs/TROUBLESHOOTING_SCRIPT_ERRORS.md"
-      },
-      {
-        "id": "package_development",
-        "title": "Package a Development build",
-        "howTo": "Open Build Settings, choose Development, save settings, and build a prototype.",
-        "targetPath": "PackagedBuild",
-        "successSignal": "PackagedBuild contains a runtime manifest and logs.",
-        "docs": "docs/TUTORIAL_PACKAGE_DEVELOPMENT.md",
-        "troubleshooting": "docs/TROUBLESHOOTING_PACKAGE_STARTUP.md"
-      }
-    ]
-  }
+    "format":  "MiniEngineProjectTemplate",
+    "version":  1,
+    "id":  "guided-first-game",
+    "name":  "Guided First Game",
+    "templateVersion":  2,
+    "description":  "Optional starter flow for making a tiny C++/Lua MiniEngine game without private guidance.",
+    "summary":  "A tiny first-game path with movement, interaction, UI, saving, and packaging.",
+    "category":  "Tutorial",
+    "difficulty":  "Beginner",
+    "estimatedMinutes":  35,
+    "accentColor":  "#f0c43c",
+    "tags":  [
+                 "first-run",
+                 "lua",
+                 "retro-psx",
+                 "guided"
+             ],
+    "projectKind":  "3D",
+    "scene":  "Scenes/Main.scene",
+    "tutorial":  "docs/FIRST_GAME_TUTORIAL.md",
+    "docs":  [
+                 "docs/ONBOARDING_FLOW.md",
+                 "docs/REACTIVE_ONBOARDING.md",
+                 "docs/TEMPLATE_AUTHORING.md",
+                 "docs/TROUBLESHOOTING.md"
+             ],
+    "starterScripts":  [
+                           "../Lua/PlayerController.lua",
+                           "../Lua/TriggerInteractable.lua",
+                           "../Lua/RuntimeUIPrompt.lua",
+                           "../Lua/SaveLoadPoint.lua"
+                       ],
+    "reactiveStatus":  {
+                           "tool":  "tools/write-onboarding-status.ps1",
+                           "stateFile":  "Config/onboarding.json",
+                           "reportFile":  "Build/Reports/onboarding-status.json"
+                       },
+    "onboarding":  {
+                       "enabledByDefault":  true,
+                       "canBeDisabled":  true,
+                       "style":  "compact-overlay",
+                       "checklist":  [
+                                         {
+                                             "id":  "open_scene",
+                                             "title":  "Open the starter scene",
+                                             "howTo":  "Open Scenes/Main.scene from the project browser and confirm it appears in the scene list.",
+                                             "targetPath":  "Scenes/Main.scene",
+                                             "successSignal":  "Startup scene exists and can be opened.",
+                                             "docs":  "docs/TUTORIAL_CREATE_PROJECT.md",
+                                             "troubleshooting":  "docs/TROUBLESHOOTING.md",
+                                             "commandId":  "scene.save"
+                                         },
+                                         {
+                                             "id":  "move_player",
+                                             "title":  "Move the player",
+                                             "howTo":  "Enter play mode and use the default movement actions.",
+                                             "targetPath":  "Assets/Scripts/PlayerController.lua",
+                                             "successSignal":  "Player movement script exists under Assets/Scripts.",
+                                             "docs":  "docs/FIRST_GAME_TUTORIAL.md",
+                                             "troubleshooting":  "docs/TROUBLESHOOTING_SCRIPT_ERRORS.md",
+                                             "commandId":  "play.toggle"
+                                         },
+                                         {
+                                             "id":  "edit_interaction",
+                                             "title":  "Edit one Lua interaction",
+                                             "howTo":  "Open Assets/Scripts/TriggerInteractable.lua and change the printed text or save key.",
+                                             "targetPath":  "Assets/Scripts/TriggerInteractable.lua",
+                                             "successSignal":  "Interactable script exists and can be edited.",
+                                             "docs":  "docs/TUTORIAL_LUA_INTERACTABLE.md",
+                                             "troubleshooting":  "docs/TROUBLESHOOTING_MISSING_SCRIPTS.md",
+                                             "commandId":  "script.new-lua"
+                                         },
+                                         {
+                                             "id":  "enter_play_mode",
+                                             "title":  "Enter play mode",
+                                             "howTo":  "Press Play, trigger the interactable, and confirm the Script Errors panel stays clean.",
+                                             "targetPath":  "Assets/Scripts/RuntimeUIPrompt.lua",
+                                             "successSignal":  "Runtime UI prompt script exists and the Script Errors panel stays clean.",
+                                             "docs":  "docs/GETTING_STARTED.md",
+                                             "troubleshooting":  "docs/TROUBLESHOOTING_SCRIPT_ERRORS.md",
+                                             "commandId":  "play.toggle"
+                                         },
+                                         {
+                                             "id":  "package_development",
+                                             "title":  "Package a Development build",
+                                             "howTo":  "Open Build Settings, choose Development, save settings, and build a prototype.",
+                                             "targetPath":  "PackagedBuild",
+                                             "successSignal":  "PackagedBuild contains a runtime manifest and logs.",
+                                             "docs":  "docs/TUTORIAL_PACKAGE_DEVELOPMENT.md",
+                                             "troubleshooting":  "docs/TROUBLESHOOTING_PACKAGE_STARTUP.md",
+                                             "commandId":  "project.release-manager"
+                                         }
+                                     ]
+                   },
+    "tutorials":  [
+                      {
+                          "commandId":  "scene.save"
+                      },
+                      {
+                          "commandId":  "play.toggle"
+                      },
+                      {
+                          "commandId":  "script.new-lua"
+                      },
+                      {
+                          "commandId":  "project.release-manager"
+                      }
+                  ]
 }

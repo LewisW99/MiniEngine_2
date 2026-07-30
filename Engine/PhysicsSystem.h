@@ -2,6 +2,7 @@
 #include "../Engine/ECS/EntityManager.h"
 #include "../Engine/ECS/ComponentManager.h"
 #include "../Engine/Math/MathTypes.h"
+#include "../Engine/Physics/PhysicsContracts.h"
 #include <cstdint>
 #include <vector>
 
@@ -27,6 +28,11 @@ namespace PhysicsSystem
 {
     PhysicsBackendKind GetBackendKind();
     const char* GetBackendName();
+    PhysicsBackendCapabilities GetBackendCapabilities();
+    ColliderHandle GetColliderHandle(Entity entity);
+    bool IsColliderHandleValid(const EntityManager& entities, ColliderHandle handle);
+    float GetFixedTimeStep();
+    int GetMaximumFixedSteps();
     struct StepStats
     {
         int fixedSteps = 0;
